@@ -57,15 +57,21 @@ if (!$DB_HOST || !$DB_PORT || !$DB_NAME || !$DB_USER) {
     exit;
 }
 
-$dsn = sprintf(
-    'pgsql:host=%s;port=%s;dbname=%s;%s',
-    $DB_HOST,
-    $DB_PORT,
-    $DB_NAME,
-    ($DB_SSLMODE === 'require')
-        ? 'sslmode=require'
-        : 'sslmode=verify-ca;sslrootcert=' . $DB_SSLROOTCERT
-);
+// short English comment: pass sslmode through as given; only verify-* modes need a root certificate
+$dsnParts = [
+    'host=' . $DB_HOST,
+    'port=' . $DB_PORT,
+    'dbname=' . $DB_NAME,
+];
+
+if ($DB_SSLMODE !== null && $DB_SSLMODE !== '') {
+    $dsnParts[] = 'sslmode=' . $DB_SSLMODE;
+    if (strpos($DB_SSLMODE, 'verify') === 0 && !empty($DB_SSLROOTCERT)) {
+        $dsnParts[] = 'sslrootcert=' . $DB_SSLROOTCERT;
+    }
+}
+
+$dsn = 'pgsql:' . implode(';', $dsnParts);
 
 try {
     $pdo = new PDO($dsn, $DB_USER, $DB_PASS, [

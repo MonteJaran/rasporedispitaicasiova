@@ -1,11 +1,7 @@
 <?php
 session_start();
 
-require __DIR__ . '/../../vendor/autoload.php';
-
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\SMTP;
-use PHPMailer\PHPMailer\Exception;
+require_once __DIR__ . '/../includes/mailer.php';
 
 header('Content-Type: application/json');
 
@@ -19,31 +15,11 @@ function generateVerificationCode($length = 6) {
 }
 
 function sendVerificationEmail($emailAddress, $verificationCode) {
-    $mail = new PHPMailer(true);
-
-    try {
-        $mail->SMTPDebug = SMTP::DEBUG_OFF;
-        $mail->isSMTP();
-        $mail->Host = 'smtp-relay.brevo.com'; 
-        $mail->SMTPAuth = true;
-        $mail->Username = 'a22987001@smtp-brevo.com';
-        $mail->Password = 'G6xQXvBk3F5RcPKp'; 
-        $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-        $mail->Port = 587;
-
-        $mail->setFrom('luka.dragicevic2004@gmail.com', 'FIT Sistem');
-        $mail->addAddress($emailAddress);
-
-        $mail->isHTML(false);
-        $mail->Subject = "Email Verification";
-        $mail->Body = "Your email verification code is: $verificationCode";
-
-        $mail->send();
-        return true;
-
-    } catch (Exception $e) {
-        return false;
-    }
+    return send_local_mail(
+        $emailAddress,
+        'Email Verification',
+        "Your email verification code is: $verificationCode"
+    );
 }
 
 // Handle sending verification code

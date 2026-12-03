@@ -2,9 +2,24 @@ import java.sql.*;
 
 public class TestConnection {
     public static void main(String[] args) {
-        String url = "jdbc:postgresql://drsfit-2025-luka-7e2c.e.aivencloud.com:21379/RasporedCasova";
-        String user = "avnadmin";
-        String pass = "AVNS_9FPAtFu";
+        String url;
+        String user;
+        String pass;
+
+        try {
+            EnvLoader env = EnvLoader.load();
+            url = "jdbc:postgresql://" + env.get("DB_HOST") + ":" + env.get("DB_PORT") + "/" + env.get("DB_NAME");
+            String sslmode = env.getOrDefault("DB_SSLMODE", "");
+            if (!sslmode.isEmpty()) {
+                url += "?sslmode=" + sslmode;
+            }
+            user = env.get("DB_USER");
+            pass = env.get("DB_PASS");
+        } catch (Exception e) {
+            System.err.println("✗ Ne mogu pročitati .env:");
+            e.printStackTrace();
+            return;
+        }
 
         try (Connection conn = DriverManager.getConnection(url, user, pass)) {
             System.out.println("✔ PostgreSQL konekcija uspješna!");
@@ -16,10 +31,7 @@ public class TestConnection {
             }
             rs.close();
 
-            // Test učitavanja podataka
             System.out.println("\n=== Test učitavanja podataka sa novim klasama ===");
-            // EventValidationService service = new EventValidationService(conn);
-            // System.out.println("✔ EventValidationService inicijalizovan uspješno!");
 
             stmt.close();
 

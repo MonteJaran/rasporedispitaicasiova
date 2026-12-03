@@ -6,3 +6,6 @@
 /vendor/
 composer.phar
 /storage/
+/local/pgdata/
+/local/snapshot.sql
+/.env.remote.bak

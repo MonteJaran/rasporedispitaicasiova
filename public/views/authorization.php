@@ -1,21 +1,13 @@
 <?php
 session_start();
-require '../../vendor/autoload.php';
+require_once __DIR__ . '/../../src/includes/mailer.php';
 
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\SMTP;
-use PHPMailer\PHPMailer\Exception;
-
-// Load PDO instance from config. The file now returns the PDO.
 $pdo = require '../../config/dbconnection.php';
 
-// Runtime guard to ensure $pdo exists and is PDO
 if (!isset($pdo) || !($pdo instanceof PDO)) {
-    // short English comment: ensure DB connection
     throw new RuntimeException('Missing or invalid PDO instance from config/dbconnection.php');
 }
 
-// If already logged in, redirect by role
 if (isset($_SESSION['user_id'])) {
     if (isset($_SESSION['role']) && $_SESSION['role'] === 'ADMIN') {
         header('Location: ./admin_panel.php');
@@ -34,30 +26,11 @@ $activeTab = 'signin';
 $showVerification = false;
 
 function sendVerificationEmail($emailAddress, $code) {
-    $mail = new PHPMailer(true);
-    try {
-        $mail->SMTPDebug = SMTP::DEBUG_OFF;
-        $mail->isSMTP();
-        $mail->Host = 'smtp-relay.brevo.com'; 
-        $mail->SMTPAuth = true;
-        // Credentials matched from src/api/email_verification.php
-        $mail->Username = 'a22987001@smtp-brevo.com';
-        $mail->Password = 'G6xQXvBk3F5RcPKp'; 
-        $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-        $mail->Port = 587;
-
-        $mail->setFrom('luka.dragicevic2004@gmail.com', 'FIT Sistem');
-        $mail->addAddress($emailAddress);
-
-        $mail->isHTML(false);
-        $mail->Subject = "Verifikacija naloga";
-        $mail->Body = "Vas verifikacioni kod je: $code";
-
-        $mail->send();
-        return true;
-    } catch (Exception $e) {
-        return false;
-    }
+    return send_local_mail(
+        $emailAddress,
+        'Verifikacija naloga',
+        "Vas verifikacioni kod je: $code"
+    );
 }
 
 function buildUsernameFromFullName(string $fullName): string
@@ -74,7 +47,6 @@ function buildUsernameFromFullName(string $fullName): string
     return $first . '.' . $last;
 }
 
-//Signup validation
 function validateSignup(PDO $pdo, string $email, string $password, string $confirm): array
 {
     if ($email === '' || $password === '' || $confirm === '') {
@@ -90,7 +62,6 @@ function validateSignup(PDO $pdo, string $email, string $password, string $confi
         return ['error' => "Lozinke se ne poklapaju."];
     }
 
-    //  One query professor + existing user_account
     $stmt = $pdo->prepare(
         "SELECT p.id, p.full_name, p.is_active, ua.id AS user_id
          FROM professor p
@@ -111,7 +82,6 @@ function validateSignup(PDO $pdo, string $email, string $password, string $confi
     return ['professor' => $row];
 }
 
-// Signin validation - find user by email or username and verify password
 function validateSignin(PDO $pdo, string $identifier, string $password): array
 {
     $identifier = trim($identifier);
@@ -119,7 +89,6 @@ function validateSignin(PDO $pdo, string $identifier, string $password): array
         return ['error' => 'Unesite email i lozinku.'];
     }
 
-    // Try find by email (typical for professors)
     $stmt = $pdo->prepare(
         "SELECT 
             ua.id AS user_id,
@@ -139,7 +108,6 @@ function validateSignin(PDO $pdo, string $identifier, string $password): array
     $stmt->execute([$identifier]);
     $user = $stmt->fetch();
 
-    //If not found, try by username(admin only)
     if (!$user) {
         $stmt = $pdo->prepare(
             "SELECT 
@@ -165,25 +133,21 @@ function validateSignin(PDO $pdo, string $identifier, string $password): array
         return ['error' => 'Pogrešan email ili lozinka.'];
     }
 
-    //Check if account is active
     if (empty($user['user_active'])) {
         return ['error' => 'Račun nije aktivan. Kontaktirajte administratora.'];
     }
 
-    // For non-admins require active professor
     if ($user['role_enum'] !== 'ADMIN' && !empty($user['professor_id'])) {
         if (empty($user['professor_active'])) {
             return ['error' => 'Pogrešan email ili lozinka.'];
         }
     }
 
-    //Password check: password_verify, then md5/plain fallback
     $hash = $user['password_hash'] ?? '';
     $passwordOk = false;
     if ($hash !== '' && password_verify($password, $hash)) {
         $passwordOk = true;
     } else {
-        // md5 fallback
         if ($hash !== '' && strlen($hash) === 32 && strtolower($hash) === md5($password)) {
             $passwordOk = true;
         } elseif ($hash === $password) {
@@ -205,28 +169,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $signinEmailValue = trim($_POST['email'] ?? '');
         $password = $_POST['password'] ?? '';
 
-        // Use validateSignin function
         $res = validateSignin($pdo, $signinEmailValue, $password);
         if (!empty($res['error'])) {
             $signinError = $res['error'];
         } else {
             $user = $res['user'];
 
-            // If user is ADMIN -> redirect to admin panel
             if (isset($user['role_enum']) && $user['role_enum'] === 'ADMIN') {
-                // set admin session (no professor_id)
                 $_SESSION['user_id'] = (int) $user['user_id'];
                 $_SESSION['professor_id'] = null;
                 $_SESSION['professor_email'] = $user['email'] ?? null;
                 $_SESSION['professor_name'] = $user['full_name'] ?? ($user['username'] ?? 'Admin');
                 $_SESSION['role'] = $user['role_enum'];
 
-                // short English comment: redirect admin
                 header("Location: ./admin_panel.php");
                 exit;
             }
 
-            //Set session for professors
             $_SESSION['user_id'] = (int) $user['user_id'];
             $_SESSION['professor_id'] = isset($user['professor_id']) && $user['professor_id'] !== null ? (int) $user['professor_id'] : null;
             $_SESSION['professor_email'] = $user['email'] ?? null;
@@ -253,7 +212,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($username === '') {
                 $signupError = "Bug ako se unesu 2 prezimena. Podaci profesora nisu validni.";
             } else {
-                // Generate verification code
                 $code = str_pad(rand(0, 999999), 6, '0', STR_PAD_LEFT);
                 
                 if (sendVerificationEmail($signupEmailValue, $code)) {
@@ -274,7 +232,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif ($formType === 'verify_code') {
         $activeTab = 'signup';
         $enteredCode = trim($_POST['verification_code'] ?? '');
-        $showVerification = true; // Assume stay on verify unless success/fail
+        $showVerification = true;
 
         if (isset($_SESSION['signup_temp'])) {
             $data = $_SESSION['signup_temp'];
@@ -334,16 +292,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <p class="subtitle">Sign in or create an account</p>
         </div>
 
-        <!-- Tabs -->
         <div class="tabs" id="tabs" data-active="<?php echo htmlspecialchars($activeTab); ?>" aria-label="Switch forms">
             <div class="tab-indicator" aria-hidden="true"></div>
             <button type="button" id="tab-signin" class="tab-btn" aria-controls="signin" aria-selected="<?php echo $activeTab === 'signin' ? 'true' : 'false'; ?>">Sign in</button>
             <button type="button" id="tab-signup" class="tab-btn" aria-controls="signup" aria-selected="<?php echo $activeTab === 'signup' ? 'true' : 'false'; ?>">Sign up</button>
         </div>
 
-        <!-- Stacks-->
         <div class="stacks" id="stacks" data-active="<?php echo htmlspecialchars($activeTab); ?>">
-            <!-- Sign In -->
             <form id="signin" class="stack" autocomplete="on" novalidate method="post">
                 <input type="hidden" name="form_type" value="signin" />
                 <div class="field">
@@ -367,7 +322,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 </div>
             </form>
 
-            <!-- Sign Up / Verify -->
             <?php if ($showVerification): ?>
             <form id="signup" class="stack" autocomplete="off" method="post">
                 <input type="hidden" name="form_type" value="verify_code" />
@@ -436,7 +390,6 @@ function handleForgotPassword(e) {
     const errorDiv = document.getElementById('fp-error');
     const email = emailInput.value.trim();
     
-    // Clear previous errors
     errorDiv.style.display = 'none';
     errorDiv.textContent = '';
     
@@ -447,7 +400,6 @@ function handleForgotPassword(e) {
         return;
     }
     
-    // Show loading state
     const link = document.getElementById('forgotPasswordLink');
     const originalText = link.textContent;
     link.textContent = 'Slanje koda...';
@@ -470,7 +422,6 @@ function handleForgotPassword(e) {
             errorDiv.textContent = data.message || 'Greška pri slanju koda.';
             errorDiv.style.display = 'block';
             
-            // Reset link state
             link.textContent = originalText;
             link.style.pointerEvents = 'auto';
             link.style.opacity = '1';
@@ -481,7 +432,6 @@ function handleForgotPassword(e) {
         errorDiv.textContent = 'Došlo je do greške. Pokušajte ponovo.';
         errorDiv.style.display = 'block';
         
-        // Reset link state
         link.textContent = originalText;
         link.style.pointerEvents = 'auto';
         link.style.opacity = '1';

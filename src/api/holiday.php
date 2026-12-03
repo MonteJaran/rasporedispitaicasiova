@@ -1,10 +1,10 @@
 <?php
-// calendarific_to_db.php
-// Minimalni loader: Calendarific -> Postgres
-// Usage: php calendarific_to_db.php
-// Expectations: .env file u parent direktorijumu s DB_* varijablama i opcionalno API_KEY
+// holiday.php
+// Lokalni loader: db/holidays_me.json -> Postgres
+// Usage: php src/api/holiday.php
+// Expectations: .env u korijenu projekta s DB_* varijablama i opcionalno HOLIDAY_FILE
 
-// ---- helper: read .env iz parent dir (bez eksternih biblioteka) ----
+// ---- helper: read .env iz korijena projekta (bez eksternih biblioteka) ----
 function read_env_from_parent(): array {
     $envPath = __DIR__ . '/../../.env';
     if (!file_exists($envPath)) {
@@ -25,35 +25,12 @@ function read_env_from_parent(): array {
     return $env;
 }
 
-// ---- minimal HTTP GET using cURL ----
-function http_get(string $url): string {
-    $ch = curl_init($url);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 20);
-    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-    // basic UA
-    curl_setopt($ch, CURLOPT_USERAGENT, 'calendarific-php-loader/1.0');
-    $resp = curl_exec($ch);
-    if ($resp === false) {
-        $err = curl_error($ch);
-        curl_close($ch);
-        throw new RuntimeException("cURL error: $err");
-    }
-    $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-    curl_close($ch);
-    if ($code < 200 || $code >= 300) {
-        throw new RuntimeException("HTTP $code when fetching $url");
-    }
-    return $resp;
-}
-
-// ---- connect PDO Postgres koristeći .env postavke (mimic tvog PHP primjera) ----
+// ---- connect PDO Postgres koristeći .env postavke ----
 function pdo_connect(array $env): PDO {
     if (!isset($env['DB_HOST'], $env['DB_PORT'], $env['DB_NAME'], $env['DB_USER'], $env['DB_PASS'])) {
         throw new RuntimeException("Nedostaju DB_* varijable u .env");
     }
 
-    // build DSN similar to tvoj PHP
     $sslmode = $env['DB_SSLMODE'] ?? '';
     $dsnParts = [
         'host=' . $env['DB_HOST'],
@@ -61,12 +38,9 @@ function pdo_connect(array $env): PDO {
         'dbname=' . $env['DB_NAME'],
     ];
 
-    if ($sslmode === 'require') {
-        $dsnParts[] = 'sslmode=require';
-    } else {
-        if (!empty($env['DB_SSLROOTCERT'])) {
-            // ako je setovano, dodaj verify-ca i sslrootcert
-            $dsnParts[] = 'sslmode=verify-ca';
+    if ($sslmode !== '') {
+        $dsnParts[] = 'sslmode=' . $sslmode;
+        if (strpos($sslmode, 'verify') === 0 && !empty($env['DB_SSLROOTCERT'])) {
             $dsnParts[] = 'sslrootcert=' . $env['DB_SSLROOTCERT'];
         }
     }
@@ -85,17 +59,17 @@ function pdo_connect(array $env): PDO {
     return $pdo;
 }
 
-// ---- simple heuristic za is_working_day iz Calendarific 'type' polja ----
-function is_working_from_types(array $types): int {
-    // ako bilo koji tip sadrzi 'national' | 'public' | 'bank' => neradni (0)
-    foreach ($types as $t) {
-        $lt = strtolower($t);
-        if (strpos($lt, 'national') !== false || strpos($lt, 'public') !== false || strpos($lt, 'bank') !== false) {
-            return 0;
-        }
+// ---- ucitaj praznike iz lokalnog JSON fajla ----
+function read_holidays_from_file(string $path): array {
+    if (!is_readable($path)) {
+        throw new RuntimeException("Fajl s praznicima nije pronađen: $path");
     }
-    // otherwise assume working day
-    return 1;
+    $raw = file_get_contents($path);
+    $data = json_decode($raw, true);
+    if (!is_array($data)) {
+        throw new RuntimeException("Neispravan JSON u $path");
+    }
+    return $data;
 }
 
 // ---- main ----
@@ -106,16 +80,22 @@ try {
     exit(1);
 }
 
-$apiKey = $env['API_KEY'];
+$projectRoot = dirname(__DIR__, 2);
+$holidayFile = $env['HOLIDAY_FILE'] ?? 'db/holidays_me.json';
+if (!preg_match('~^([a-zA-Z]:[\\\\/]|[\\\\/])~', $holidayFile)) {
+    $holidayFile = $projectRoot . '/' . $holidayFile;
+}
 
-$base = 'https://calendarific.com/api/v2/holidays';
-$country = 'ME';
-$years = [2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035, 2036, 2037, 2038, 2039, 2040, 2041, 2042, 2043, 2044, 2045, 2046, 2047, 2048, 2049];
+try {
+    $holidays = read_holidays_from_file($holidayFile);
+} catch (Exception $e) {
+    echo $e->getMessage() . PHP_EOL;
+    exit(1);
+}
 
 $pdo = pdo_connect($env);
 
 // Kreiraj tabelu ako ne postoji (minimalno) i jedinstveni index na (date,name) da ON CONFLICT radi.
-// Ako ti tabela vec postoji, ovo je benigno.
 $pdo->exec("
 CREATE TABLE IF NOT EXISTS holiday (
     id SERIAL PRIMARY KEY,
@@ -126,7 +106,6 @@ CREATE TABLE IF NOT EXISTS holiday (
 ");
 $pdo->exec("CREATE UNIQUE INDEX IF NOT EXISTS holiday_date_name_idx ON holiday(date, name);");
 
-// pripremi INSERT ... ON CONFLICT statement
 $insertSql = "
 INSERT INTO holiday (date, name, is_working_day)
 VALUES (:date, :name, :is_working_day)
@@ -139,43 +118,25 @@ $insertStmt = $pdo->prepare($insertSql);
 
 $totalInserted = 0;
 
-foreach ($years as $year) {
-    $url = $base . '?api_key=' . urlencode($apiKey) . '&country=' . urlencode($country) . '&year=' . intval($year);
-    echo "Fetching $url" . PHP_EOL;
+echo "Citam praznike iz $holidayFile" . PHP_EOL;
+
+foreach ($holidays as $h) {
+    $name = $h['name'] ?? null;
+    $dateIso = $h['date'] ?? null;
+    if (!$name || !$dateIso) continue;
+
+    $isWorking = isset($h['is_working_day']) ? (int) $h['is_working_day'] : 1;
+
     try {
-        $json = http_get($url);
-    } catch (Exception $e) {
-        echo "Greška pri dohvatu API: " . $e->getMessage() . PHP_EOL;
+        $insertStmt->execute([
+            ':date' => $dateIso,
+            ':name' => $name,
+            ':is_working_day' => $isWorking
+        ]);
+        $totalInserted++;
+    } catch (PDOException $e) {
+        echo "DB greska za $dateIso / $name: " . $e->getMessage() . PHP_EOL;
         continue;
-    }
-    $data = json_decode($json, true);
-    if (!isset($data['response']['holidays']) || !is_array($data['response']['holidays'])) {
-        echo "Pogrešan odgovor za $year, preskačem." . PHP_EOL;
-        continue;
-    }
-    $holidays = $data['response']['holidays'];
-    foreach ($holidays as $h) {
-        // očekivano: name, date.iso, type (array)
-        $name = $h['name'] ?? null;
-        $dateIso = $h['date']['iso'] ?? null;
-        $types = $h['type'] ?? [];
-        if (!$name || !$dateIso) continue; // skip minimalisticki
-
-        $isWorking = is_working_from_types(is_array($types) ? $types : [$types]);
-
-        // izvrsi upsert
-        try {
-            $insertStmt->execute([
-                ':date' => $dateIso,
-                ':name' => $name,
-                ':is_working_day' => $isWorking
-            ]);
-            $totalInserted++;
-        } catch (PDOException $e) {
-            // minimalno logovanje i nastavi dalje
-            echo "DB greska za $dateIso / $name: " . $e->getMessage() . PHP_EOL;
-            continue;
-        }
     }
 }
 

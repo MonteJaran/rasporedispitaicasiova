@@ -2,44 +2,19 @@
 session_start();
 require_once __DIR__ . '/../../config/dbconnection.php';
 require_once __DIR__ . '/../../src/services/OccupancyService.php';
-require_once __DIR__ . '/../../vendor/autoload.php';
-
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\SMTP;
-use PHPMailer\PHPMailer\Exception as PHPMailerException;
+require_once __DIR__ . '/../../src/includes/mailer.php';
 
 $occupancyService = new OccupancyService($pdo);
 
-// short English comment: e-mails the freshly created account's login credentials to the user
 function sendAccountCredentialsEmail($emailAddress, $username, $plainPassword) {
-    $mail = new PHPMailer(true);
-    try {
-        $mail->SMTPDebug = SMTP::DEBUG_OFF;
-        $mail->isSMTP();
-        $mail->Host = 'smtp-relay.brevo.com';
-        $mail->SMTPAuth = true;
-        $mail->Username = 'a22987001@smtp-brevo.com';
-        $mail->Password = 'G6xQXvBk3F5RcPKp';
-        $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-        $mail->Port = 587;
-
-        $mail->setFrom('luka.dragicevic2004@gmail.com', 'FIT Sistem');
-        $mail->addAddress($emailAddress);
-
-        $mail->isHTML(false);
-        $mail->Subject = 'Vaš nalog za Raspored je kreiran';
-        $mail->Body =
-            "Za Vas je kreiran nalog u sistemu za raspored.\n\n" .
-            "Korisničko ime: $username\n" .
-            "Lozinka: $plainPassword\n\n" .
-            "Preporučujemo da lozinku promijenite nakon prve prijave.";
-
-        $mail->send();
-        return true;
-    } catch (PHPMailerException $e) {
-        error_log('sendAccountCredentialsEmail failed: ' . $e->getMessage());
-        return false;
-    }
+    return send_local_mail(
+        $emailAddress,
+        'Vaš nalog za Raspored je kreiran',
+        "Za Vas je kreiran nalog u sistemu za raspored.\n\n" .
+        "Korisničko ime: $username\n" .
+        "Lozinka: $plainPassword\n\n" .
+        "Preporučujemo da lozinku promijenite nakon prve prijave."
+    );
 }
 try {
     $pdo->exec("
@@ -51,37 +26,24 @@ try {
             is_active boolean DEFAULT true
         )
     ");
-    // Kojem fakultetu sala prioritetno pripada (npr. "FIT"); prazno = dijeljena/na zahtjev
     $pdo->exec("ALTER TABLE room ADD COLUMN IF NOT EXISTS faculty_code VARCHAR(20)");
-    // Dodatni uslovi predmeta za generisanje rasporeda (prije generisanja):
-    // da li zahtijeva računarsku salu (nezavisno od labs_per_week), očekivani broj
-    // studenata (poredi se sa kapacitetom sale), i broj paralelnih grupa u isto vrijeme.
     $pdo->exec("ALTER TABLE course ADD COLUMN IF NOT EXISTS requires_computer_lab BOOLEAN DEFAULT FALSE");
     $pdo->exec("ALTER TABLE course ADD COLUMN IF NOT EXISTS expected_students INTEGER");
     $pdo->exec("ALTER TABLE course ADD COLUMN IF NOT EXISTS parallel_groups INTEGER DEFAULT 1");
-    // Dodatni zahtjevi profesora uz svaki termin raspoloživosti: da li im je za taj
-    // termin neophodna računarska sala, izbor konkretne sale, i vezivanje termina za
-    // konkretan predmet (npr. "ovaj predmet želim baš utorkom").
     $pdo->exec("ALTER TABLE professor_availability ADD COLUMN IF NOT EXISTS requires_computer_lab BOOLEAN DEFAULT FALSE");
     $pdo->exec("ALTER TABLE professor_availability ADD COLUMN IF NOT EXISTS preferred_room_id BIGINT REFERENCES room(id)");
     $pdo->exec("ALTER TABLE professor_availability ADD COLUMN IF NOT EXISTS course_id BIGINT REFERENCES course(id)");
-// Ensure room_occupancy table exists
     try {
-        // Moved to OccupancyService logic
     } catch (PDOException $e) {
-        // Ignore if exists
     }
 } catch (PDOException $e) {
-    // Ignore error if tables already exist or handle appropriately
 }
-//DEADLINE
 $current_deadline = $pdo->query("SELECT value FROM config WHERE \"key\" = 'schedule_deadline'")->fetchColumn() ?: '';
 
 if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
     header('Content-Type: application/json; charset=utf-8');
 
     try {
-        // Get all distinct schedule_ids (latest 6)
         $scheduleStmt = $pdo->prepare("
             SELECT DISTINCT schedule_id 
             FROM academic_event 
@@ -92,14 +54,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
         $scheduleStmt->execute();
         $scheduleIds = $scheduleStmt->fetchAll(PDO::FETCH_COLUMN);
 
-        // Reverse to show oldest first (1, 2, 3, 4, 5, 6)
         $scheduleIds = array_reverse($scheduleIds);
 
-        // academic_event.day je varchar - Java upisuje ime dana ("ponedeljak"...), ali
-        // stariji redovi (generisani prije popravke weekday bug-a) mogu imati cifru kao
-        // string ("1".."7"). (int)"ponedeljak" bi uvijek dalo 0, pa raspored ostane prazan
-        // za svježe generisane rasporede - ovo ispravno mapira oba oblika u 1..7 (koristi
-        // ga i exam/kolokvijum upit ispod, ne samo glavni raspored).
         if (!function_exists('dayNameToWeekdayNum')) {
             function dayNameToWeekdayNum($day) {
                 static $map = [
@@ -143,7 +99,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
         $stmt->execute($scheduleIds);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        // Group by schedule_id -> semester -> events
         $data = [
             'schedules' => [],
             'schedule_ids' => $scheduleIds
@@ -175,7 +130,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
             ];
         }
 
-        // Fetch EXAM events (raspored kolokvijuma)
         $examScheduleId = $scheduleIds[0] ?? 0;
         $examStmt = $pdo->prepare("
             SELECT 
@@ -220,21 +174,18 @@ if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
 }
 
 if (isset($_GET['action']) && $_GET['action'] === 'generatecolloquiums') {
-    // Očisti sve output buffere da osiguramo čist JSON
     while (ob_get_level()) {
         ob_end_clean();
     }
 
     header('Content-Type: application/json; charset=utf-8');
 
-    // Provera da li je korisnik ADMIN
     if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'ADMIN') {
         echo json_encode(['status' => 'error', 'message' => 'Nemate dozvolu za ovu akciju.']);
         exit;
     }
 
     try {
-        // Postavi working directory na root projekta
         $projectRoot = dirname(__DIR__, 2);
         if (!is_dir($projectRoot)) {
             echo json_encode(['status' => 'error', 'message' => 'Root direktorijum projekta nije pronađen.']);
@@ -242,11 +193,9 @@ if (isset($_GET['action']) && $_GET['action'] === 'generatecolloquiums') {
         }
         chdir($projectRoot);
 
-        // Putanja do Java fajlova
         $javaDir = $projectRoot . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'java';
         $jarFile = $javaDir . DIRECTORY_SEPARATOR . 'postgresql-42.7.8.jar';
 
-        // Provera da li Java fajlovi postoje
         if (!file_exists($javaDir . DIRECTORY_SEPARATOR . 'ValidacijaTermina.class')) {
             echo json_encode(['status' => 'error', 'message' => 'Java klasa ValidacijaTermina nije pronađena u: ' . $javaDir]);
             exit;
@@ -264,8 +213,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'generatecolloquiums') {
         $progressFile = $storageDir . DIRECTORY_SEPARATOR . 'colloquium_progress.json';
         $logFile = $storageDir . DIRECTORY_SEPARATOR . 'colloquium_generation.log';
 
-        // Concurrency guard - isti obrazac kao generateschedule (vidi tamo za objašnjenje
-        // 10-minutne staleness granice).
         if (file_exists($progressFile)) {
             $existingRaw = @file_get_contents($progressFile);
             $existing = ($existingRaw !== false) ? json_decode($existingRaw, true) : null;
@@ -278,8 +225,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'generatecolloquiums') {
             }
         }
 
-        // Resetuj progress fajl PRIJE pokretanja procesa - isti razlog kao kod
-        // generateschedule (spriječi da polling vidi zaostali done:true).
         file_put_contents($progressFile, json_encode([
             'running' => true,
             'done' => false,
@@ -289,16 +234,10 @@ if (isset($_GET['action']) && $_GET['action'] === 'generatecolloquiums') {
             'updated_at' => time(),
         ]));
 
-        // Formiranje Java komande
         $separator = (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN') ? ';' : ':';
         $classpath = $javaDir . $separator . $jarFile;
         $command = ['java', '-cp', $classpath, 'ValidacijaTermina', 'generisiKolokvijume'];
 
-        // Pokreni Java ASINHRONO - isti razlog kao kod generateschedule: shell_exec
-        // je blokirao HTTP zahtjev dok Java ne završi, pa je Render (proxy timeout)
-        // prekidao konekciju sa HTTP 520 prije nego što bi Java stigla da odgovori.
-        // Napredak se prati preko $progressFile (vidi ScheduleProgress.writeSimple
-        // u ValidacijaTermina.java), stdout/stderr idu u $logFile radi debagovanja.
         $descriptorspec = [
             0 => ['pipe', 'r'],
             1 => ['file', $logFile, 'a'],
@@ -317,8 +256,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'generatecolloquiums') {
         }
 
         fclose($pipes[0]);
-        // Namjerno NEMA proc_close(): PHP treba odmah da vrati odgovor dok Java
-        // nastavlja u pozadini (vidi generateschedule).
 
         echo json_encode(['status' => 'started', 'message' => 'Generisanje kolokvijuma je pokrenuto.']);
 
@@ -351,8 +288,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'generatecolloquiums_status') 
         exit;
     }
 
-    // @ + retry - isti razlog kao generateschedule_status (Java atomično piše
-    // preko tmp+rename, pa PHP povremeno naiđe na prolazni Windows read error).
     $rawContents = @file_get_contents($progressFile);
     if ($rawContents === false) {
         $rawContents = @file_get_contents($progressFile);
@@ -369,33 +304,28 @@ if (isset($_GET['action']) && $_GET['action'] === 'generatecolloquiums_status') 
 }
 
 if (isset($_GET['action']) && $_GET['action'] === 'generateschedule') {
-    // Očisti sve output buffere da osiguramo čist JSON
     while (ob_get_level()) {
         ob_end_clean();
     }
 
     header('Content-Type: application/json; charset=utf-8');
 
-    // Provera da li je korisnik ADMIN
     if (!isset($_SESSION['role']) || $_SESSION['role'] !== 'ADMIN') {
         echo json_encode(['status' => 'error', 'message' => 'Nemate dozvolu za ovu akciju.']);
         exit;
     }
 
     try {
-        // Postavi working directory na root projekta (gde se nalazi .env fajl)
-        $projectRoot = dirname(__DIR__, 2); // dva nivoa iznad public/views
+        $projectRoot = dirname(__DIR__, 2);
         if (!is_dir($projectRoot)) {
             echo json_encode(['status' => 'error', 'message' => 'Root direktorijum projekta nije pronađen.']);
             exit;
         }
         chdir($projectRoot);
 
-        // Putanja do Java fajlova
         $javaDir = $projectRoot . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'java';
         $jarFile = $javaDir . DIRECTORY_SEPARATOR . 'postgresql-42.7.8.jar';
 
-        // Provera da li Java fajlovi postoje
         if (!file_exists($javaDir . DIRECTORY_SEPARATOR . 'ValidacijaTermina.class')) {
             echo json_encode(['status' => 'error', 'message' => 'Java klasa ValidacijaTermina nije pronađena u: ' . $javaDir]);
             exit;
@@ -413,15 +343,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'generateschedule') {
         $progressFile = $storageDir . DIRECTORY_SEPARATOR . 'schedule_progress.json';
         $logFile = $storageDir . DIRECTORY_SEPARATOR . 'schedule_generation.log';
 
-        // Concurrency guard: ne dozvoli novo pokretanje dok prethodno još traje
-        // (staleness od 10 min pokriva slučaj da je prethodni proces crash-ovao
-        // bez da je stigao da upiše done:true).
         if (file_exists($progressFile)) {
-            // @ - Java (na drugom procesu) povremeno piše u ovaj isti fajl preko
-            // atomic rename-a tačno dok PHP pokušava da ga pročita; na Windows-u
-            // to katkad izazove prolazni "failed to open stream" warning koji bi,
-            // nesuzbijen, iskvario JSON odgovor. Samouzdravljivo je: sledeće
-            // čitanje (za par sekundi) će uspjeti.
             $existingRaw = @file_get_contents($progressFile);
             $existing = ($existingRaw !== false) ? json_decode($existingRaw, true) : null;
             if (is_array($existing) && ($existing['done'] ?? true) === false) {
@@ -433,8 +355,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'generateschedule') {
             }
         }
 
-        // Resetuj progress fajl PRIJE pokretanja procesa, da polling nikad ne
-        // vidi zaostali "done:true" iz prethodnog pokretanja.
         file_put_contents($progressFile, json_encode([
             'running' => true,
             'done' => false,
@@ -448,19 +368,10 @@ if (isset($_GET['action']) && $_GET['action'] === 'generateschedule') {
             'updated_at' => time(),
         ]));
 
-        // Formiranje Java komande (isti obrazac kao ranije - Windows/Linux separator)
         $separator = (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN') ? ';' : ':';
         $classpath = $javaDir . $separator . $jarFile;
-        // Niz argumenata (ne jedan string) + bypass_shell: izbjegava cmd.exe /c
-        // omotač na Windows-u, koji je pravio problem da se pozadinski Java
-        // proces gasi zajedno sa PHP zahtjevom koji ga je pokrenuo. PHP sam
-        // ispravno kvotuje argumente (npr. putanju projekta sa razmakom).
         $command = ['java', '-cp', $classpath, 'ValidacijaTermina', 'generisiKompletan'];
 
-        // Pokreni Java ASINHRONO - proc_open ne blokira kao shell_exec, proces
-        // nastavlja da radi u pozadini pošto ovaj PHP zahtjev završi. Napredak
-        // se prati preko $progressFile (vidi ScheduleProgress.java), ne preko
-        // stdout-a - stdout/stderr idu u $logFile samo radi debagovanja.
         $descriptorspec = [
             0 => ['pipe', 'r'],
             1 => ['file', $logFile, 'a'],
@@ -480,11 +391,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'generateschedule') {
             exit;
         }
 
-        // Ne šaljemo ništa na stdin - zatvori ga odmah.
         fclose($pipes[0]);
-        // Namjerno NEMA proc_close() poziva: to bi čekalo da se proces završi
-        // (isto kao blokirajući shell_exec od ranije). Ovako PHP odmah vraća
-        // odgovor, a Java nastavlja u pozadini.
 
         echo json_encode(['status' => 'started', 'message' => 'Generisanje rasporeda je pokrenuto.']);
 
@@ -517,11 +424,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'generateschedule_status') {
         exit;
     }
 
-    // @ + retry - Java prepisuje ovaj fajl atomično (tmp + rename) često (svaki
-    // predmet), pa PHP povremeno naiđe na prolazni Windows "sharing violation"
-    // baš u trenutku rename-a. Trenutni retry gotovo uvijek uspije (prozor je
-    // ispod milisekunde); ako ipak ne uspije, javi "još radi" umjesto lažnog
-    // "završeno" da frontend ne prekine polling s pogrešnim podacima.
     $rawContents = @file_get_contents($progressFile);
     if ($rawContents === false) {
         $rawContents = @file_get_contents($progressFile);
@@ -537,22 +439,16 @@ if (isset($_GET['action']) && $_GET['action'] === 'generateschedule_status') {
     exit;
 }
 
-
-// Only ADMIN can view this page.
-// Redirect others.
 if (!isset($_SESSION['role']) || !isset($_SESSION['user_id'])) {
-    // Not loggedIn -> go to auth
     header('Location: ./authorization.php');
     exit;
 }
 
 if ($_SESSION['role'] !== 'ADMIN') {
-    // LoggedIn but not admin -> go to professor profile
     header('Location: ./professor_panel.php');
     exit;
 }
 
-// Process form submissions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (isset($_POST['action'])) {
         switch ($_POST['action']) {
@@ -636,7 +532,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     $event_id = $pdo->lastInsertId();
 
-                    // Dodavanje veze događaj-profesor
                     $stmt = $pdo->prepare("INSERT INTO event_professor (event_id, professor_id) 
                                           VALUES (?, ?)");
                     $stmt->execute([$event_id, $professor_id]);
@@ -651,7 +546,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 break;
 
             case 'assign_professor':
-                // Pridruživanje profesora predmetu
                 $course_id = isset($_POST['course_id']) ? (int)$_POST['course_id'] : 0;
                 $professor_id = isset($_POST['professor_id']) ? (int)$_POST['professor_id'] : 0;
                 $is_assistant = isset($_POST['is_assistant']) ? 1 : 0;
@@ -662,12 +556,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 try {
-                    // Provjeri postojeće veze za predmet
                     $stmt = $pdo->prepare("SELECT professor_id, is_assistant FROM course_professor WHERE course_id = ?");
                     $stmt->execute([$course_id]);
                     $existing = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-                    // Ako je profesor već pridružen - zabranjeno
                     foreach ($existing as $ex) {
                         if ((int)$ex['professor_id'] === $professor_id) {
                             $error = "Odabrani profesor je već pridružen ovom predmetu.";
@@ -675,7 +567,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         }
                     }
 
-                    // Ubaci vezu (role_enum ima podrazumijevanu vrijednost u bazi)
                     $stmt = $pdo->prepare("INSERT INTO course_professor (course_id, professor_id, is_assistant) VALUES (?, ?, ?)");
                     $stmt->execute([$course_id, $professor_id, $is_assistant]);
 
@@ -686,8 +577,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 break;
 
-
-            // Brisanje i deaktiviranje
             case 'delete_professor':
                 if (isset($_POST['id']) && is_numeric($_POST['id'])) {
                     $id = (int)$_POST['id'];
@@ -774,7 +663,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     try {
                         $pdo->beginTransaction();
-                        // course_professor veze ne blokiraju brisanje predmeta - obriši ih prvo
                         $pdo->prepare("DELETE FROM course_professor WHERE course_id = ?")->execute([$id]);
                         $stmt = $pdo->prepare("DELETE FROM course WHERE id = ?");
                         $stmt->execute([$id]);
@@ -894,8 +782,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 break;
 
-            // ****  update  ****
-
             case 'delete_academic_year':
                 if (isset($_POST['id']) && is_numeric($_POST['id'])) {
                     $id = (int)$_POST['id'];
@@ -906,7 +792,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         header("Location: ?page=dogadjaji&success=1&message=" . urlencode("Akademska godina je uspješno obrisana."));
                         exit;
                     } catch (PDOException $e) {
-                        // Check for foreign key violation
                         if ($e->getCode() == '23503') {
                             $error = "Greška: Ne možete obrisati ovu akademsku godinu jer postoje podaci vezani za nju. Probajte je deaktivirati.";
                         } else {
@@ -956,7 +841,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new Exception("Nema podataka za ažuriranje.");
                 }
 
-
                 try {
                     $stmt = $pdo->prepare("UPDATE professor SET " . implode(', ', $fields) . " WHERE id=?");
                     $stmt->execute($params);
@@ -1004,7 +888,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $params[] = (int)$_POST['parallel_groups'] > 0 ? (int)$_POST['parallel_groups'] : 1;
                 }
 
-                // Uvijek ažuriramo checkbox-ove jer HTML forme ne šalju unchecked vrijednosti
                 $fields[] = "is_optional = ?";
                 $params[] = isset($_POST['is_optional']) ? 1 : 0;
                 $fields[] = "is_online = ?";
@@ -1022,11 +905,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new Exception("Nema podataka za ažuriranje.");
                 }
 
-
                 try {
                     $stmt = $pdo->prepare("UPDATE course SET " . implode(', ', $fields) . " WHERE id=?");
                     $stmt->execute($params);
-                    // Ako su poslata prof_assignments polja, obraditi ih (zamijeni postojeće veze)
                     if (isset($_POST['prof_assignments'])) {
                         $raw = $_POST['prof_assignments'];
                         $assignments = json_decode($raw, true);
@@ -1034,12 +915,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             throw new Exception('Neispravan format podataka o profesorima.');
                         }
 
-                        // Basic validation
                         $count = count($assignments);
 
                         $ids = [];
                         foreach ($assignments as $a) {
-                            // accept either professor_id or id (frontend may send {id:...})
                             if (!isset($a['professor_id']) && !isset($a['id'])) throw new Exception('Nedostaje professor_id.');
                             $pid = (int)($a['professor_id'] ?? $a['id']);
                             if ($pid <= 0) throw new Exception('Neispravan professor_id.');
@@ -1047,7 +926,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $ids[] = $pid;
                         }
 
-                        // Zamijeni veze u transakciji
                         $pdo->beginTransaction();
                         $stmt = $pdo->prepare("DELETE FROM course_professor WHERE course_id = ?");
                         $stmt->execute([(int)$_POST['course_id']]);
@@ -1082,7 +960,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $params[] = $_POST['capacity'];
                 }
 
-                // Uvijek ažuriramo checkbox jer HTML forme ne šalju unchecked vrijednosti
                 $fields[] = "is_computer_lab = ?";
                 $params[] = isset($_POST['is_computer_lab']) ? 1 : 0;
 
@@ -1127,7 +1004,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $params2[] = $_POST['professor_id'];
                 }
                 if (isset($_POST['type'])) {
-                    // DB column is 'type_enum'
                     $fields[] = "type_enum = ?";
                     $params[] = $_POST['type'];
                 }
@@ -1159,9 +1035,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (!isset($_POST['dogadjaj_id'])) {
                     throw new Exception("Dogadjaj ID nije validan.");
                 }
-                // dogadjaj id
                 $params[] = (int)$_POST['dogadjaj_id'];
-                // If frontend didn't provide event_professor_id, try to lookup; if none, we'll insert later.
                 $need_insert_event_prof = false;
                 if (!isset($_POST['event_professor_id'])) {
                     try {
@@ -1171,11 +1045,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         if ($epRow && isset($epRow['id'])) {
                             $_POST['event_professor_id'] = (int)$epRow['id'];
                         } else {
-                            // mark that we need to insert a new event_professor row after updating the event
                             $need_insert_event_prof = true;
                         }
                     } catch (PDOException $e) {
-                        // DB error while looking up — mark for insert (so we attempt to create row if possible)
                         $need_insert_event_prof = true;
                     }
                 }
@@ -1183,7 +1055,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (empty($fields)) {
                     throw new Exception("Nema podataka za ažuriranje.");
                 }
-
 
                 try {
                     $pdo->beginTransaction();
@@ -1193,20 +1064,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     $event_id = (int)$_POST['dogadjaj_id'];;
 
-                    // Handle event_professor relation: update existing or insert new
                     if (isset($_POST['event_professor_id']) && (int)$_POST['event_professor_id'] > 0) {
-                        // update the existing relation's professor if professor_id provided
                         if (isset($_POST['professor_id'])) {
                             $upd = $pdo->prepare("UPDATE event_professor SET professor_id = ? WHERE id = ?");
                             $upd->execute([(int)$_POST['professor_id'], (int)$_POST['event_professor_id']]);
                         }
                     } else {
-                        // no existing relation id — replace any existing relation for this event with new one (if professor_id present)
                         if (isset($_POST['professor_id'])) {
-                            // remove any existing relations for safety
                             $del = $pdo->prepare("DELETE FROM event_professor WHERE event_id = ?");
                             $del->execute([$event_id]);
-                            // insert new relation
                             $ins = $pdo->prepare("INSERT INTO event_professor (event_id, professor_id) VALUES (?, ?)");
                             $ins->execute([$event_id, (int)$_POST['professor_id']]);
                         }
@@ -1221,7 +1087,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 break;
 
-            // --------- user_account management ---------
             case 'add_account':
                 $username = trim($_POST['username'] ?? '');
                 $password = $_POST['password'] ?? '';
@@ -1237,7 +1102,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 try {
-                    // check unique username
                     $stmt = $pdo->prepare("SELECT id FROM user_account WHERE username = ? LIMIT 1");
                     $stmt->execute([$username]);
                     if ($stmt->fetch()) {
@@ -1249,7 +1113,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $stmt = $pdo->prepare("INSERT INTO user_account (username, password_hash, role_enum, is_active, professor_id) VALUES (?, ?, ?, TRUE, ?)");
                     $stmt->execute([$username, $password_hash, $role, $professor_id]);
 
-                    // Pošalji inicijalnu lozinku korisniku na email povezanog profesora (ako postoji)
                     $mailSent = null;
                     if ($professor_id) {
                         $profStmt = $pdo->prepare("SELECT email FROM professor WHERE id = ?");
@@ -1382,7 +1245,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 break;
 
-            // --------- end user_account management ---------
         }
     }
 }
@@ -1403,7 +1265,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <link rel="stylesheet" href="../assets/css/table.css"/>
     <link rel="stylesheet" href="../assets/css/occupancy.css"/>
 
-    <?php // expose active professors to JS before admin.js loads ?>
+    <?php ?>
     <script>
         window.adminData = window.adminData || {};
         window.adminData.professors = <?php
@@ -1417,7 +1279,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ?> ||
         [];
         <?php
-        // expose schedule_locked config and locked schedule ids
         try {
             $schedLockedVal = $pdo->query("SELECT value FROM config WHERE \"key\" = 'schedule_locked'")->fetchColumn();
             $schedLocked = false;
@@ -1601,7 +1462,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <?php endif; ?>
                 </form>
 
-                <!-- ===== Pridruži profesora ===== -->
                 <div id="assignForm" class="form-container" style="display:none">
                     <h3>Pridruži profesora predmetu</h3>
                     <form method="post">
@@ -1641,7 +1501,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     </form>
                 </div>
 
-                <!-- ===== Novi predmet ===== -->
                 <div id="predmetForm" class="form-container" style="display:none">
                     <h3>Novi predmet</h3>
                     <form method="post">
@@ -1848,13 +1707,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <?php
                 break;
 
-
-
-
-
-
-
-
             case 'sale':
             ?>
 
@@ -1921,7 +1773,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         echo "<td>";
                         echo "<button class='action-button edit-button' data-entity='sala' data-id='" . $row['id'] . "' data-code='" . htmlspecialchars($row['code'], ENT_QUOTES) . "' data-capacity='" . htmlspecialchars($row['capacity'], ENT_QUOTES) . "' data-is_computer_lab='" . ($row['is_computer_lab'] ? '1' : '0') . "' data-faculty_code='" . htmlspecialchars($row['faculty_code'] ?? '', ENT_QUOTES) . "'>Uredi</button>";
 
-                        // Ako je sala neaktivna ne moze imati deaktiviraj dugme
                         if ($row['is_active']) {
                             echo "<form id='delete-sala-{$row['id']}' style='display:inline' method='post' action='{$_SERVER['PHP_SELF']}'>
                             <input type='hidden' name='action' value='delete_sala'>
@@ -2011,8 +1862,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         </tr>
                         <?php
                         try {
-                            // Sada takođe biramo email povezane profesorke
-                            // Sortirano po imenu (profesor.full_name, uz username kao fallback za admin naloge bez profesora)
                             $accSearch = trim($_GET['q'] ?? '');
                             if ($accSearch !== '') {
                                 $stmt = $pdo->prepare("SELECT ua.*, p.full_name as professor_name, p.email as professor_email FROM user_account ua LEFT JOIN professor p ON ua.professor_id = p.id WHERE ua.username ILIKE ? OR p.full_name ILIKE ? ORDER BY COALESCE(p.full_name, ua.username)");
@@ -2027,7 +1876,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 echo "<tr>";
                                 echo "<td>" . htmlspecialchars($row['username']) . "</td>";
                                 echo "<td>" . htmlspecialchars($row['role_enum']) . "</td>";
-                                // Pokazujemo ime profesora i, ako postoji, njegov email
                                 $profDisplay = htmlspecialchars($row['professor_name'] ?? '');
                                 if (!empty($row['professor_email'])) {
                                     $profDisplay .= ' (' . htmlspecialchars($row['professor_email']) . ')';
@@ -2035,7 +1883,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 echo "<td>" . $profDisplay . "</td>";
                                 echo "<td>" . ($row['is_active'] ? 'Aktivan' : 'Neaktivan') . "</td>";
                                 echo "<td>";
-                                // Edit button: rely on admin.js generic edit handler
                                 $dataAttr = htmlspecialchars(json_encode(['id' => (int)$row['id'], 'username' => $row['username'], 'role' => $row['role_enum'], 'professor_id' => $row['professor_id'], 'is_active' => $row['is_active']]), ENT_QUOTES);
                                 echo "<button class='action-button edit-button' data-entity='account' data-payload='" . $dataAttr . "'>Uredi</button> ";
 
@@ -2046,7 +1893,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     echo "<button type='button' class='action-button delete-button' onclick=\"submitDeleteForm({$row['id']}, 'delete_account', 'nalog')\">Deaktiviraj</button>";
                                     echo "</form>";
                                 } else {
-                                    // account is inactive -> show activate button
                                     echo "<form method='post' style='display:inline-block; margin-left:2px;' action='{$_SERVER['PHP_SELF']}'>";
                                     echo "<input type='hidden' name='action' value='activate_account'>";
                                     echo "<input type='hidden' name='id' value='" . $row['id'] . "'>";
@@ -2077,7 +1923,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     ?>
                     <h2>Informacije i događaji</h2>
 
-                    <!-- Sekcija za Akademsku godinu -->
                     <div style="margin-bottom: 40px; border-bottom: 1px solid #ccc; padding-bottom: 20px;">
                         <h3>Akademske Godine</h3>
                         <p>Definišite početke zimskog i ljetnjeg semestra za svaku akademsku godinu.</p>
@@ -2150,7 +1995,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         </table>
                     </div>
 
-                    <!-- Sekcija: Rezervisani termini profesora -->
                     <div style="margin-bottom: 40px;">
                         <h3>Rezervisani termini profesora</h3>
                         <p>Termini koje su profesori unijeli preko svog panela.</p>
@@ -2227,7 +2071,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ?>
                     </div>
 
-                    <!-- Sekcija: Predmeti i sedmice kolokvijuma -->
                     <div style="margin-bottom: 40px;">
                         <h3>Predmeti i sedmice kolokvijuma</h3>
                         <p>Pregled svih predmeta sa povezanim profesorima/asistentima i postavljenim sedmicama
@@ -2339,7 +2182,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     echo "<button id='generate-colloquiums' class='option-button' style='margin-left: 10px; background-color: #9333ea;'>Generiši kolokvijume</button>";
                     echo "<div id='schedule-status' style='margin-top:20px; display:none'></div>";
 
-                    // Colloquium Section (prikazuje se automatski kad učitani raspored ima kolokvijume - vidi renderScheduleData)
                     echo "
                     <div id='colloquium-section' style='display:none; margin-top:30px; border-top: 1px solid #444; padding-top: 20px;'>
                         <h3 style='color: #ecc94b; margin-bottom: 15px;'>Raspored Kolokvijuma</h3>
@@ -2374,11 +2216,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     echo "<div id='schedule-container' style='margin-top:20px; display:none'></div>";
 
-
                     ?>
 
-                    <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
-
+                    <script src="../assets/vendor/sortablejs/Sortable.min.js"></script>
 
                     <script>
                         const days = ['Ponedjeljak', 'Utorak', 'Srijeda', 'Četvrtak', 'Petak'];
@@ -2398,16 +2238,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             return [ev.course, fallbackNameList, typeLine].filter(Boolean).join('<br>');
                         }
 
-                        // Shared renderer: builds the full interactive schedule UI from `getschedule` response
                         function renderScheduleData(data) {
                             const statusDiv = document.getElementById('schedule-status');
                             const container = document.getElementById('schedule-container');
                             const colSection = document.getElementById('colloquium-section');
 
-                            // Store exams for filtering
                             window.allExams = data.exams || [];
 
-                            // Check for Colloquiums/Exams
                             const hasColloquiums = window.allExams.some(e =>
                                 e.type === 'COLLOQUIUM_1' || e.type === 'COLLOQUIUM_2' || e.type === 'EXAM'
                             );
@@ -2421,7 +2258,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 }
                             }
 
-                            // clear previous
                             container.innerHTML = '';
 
                             const schedules = data.schedules || {};
@@ -2432,7 +2268,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 return;
                             }
 
-                            // Collect all events
                             const allEvents = [];
                             scheduleIds.forEach(sid => {
                                 Object.keys(schedules[sid] || {}).forEach(sem => {
@@ -2442,14 +2277,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                             const timeSlots = Array.from(new Set(allEvents.map(e => e.start + '-' + e.end))).sort();
 
-                            // State
                             let currentWinterIndex = 0;
                             let currentSummerIndex = 0;
-                            // initialise lock state from server-exposed global if available
                             let isScheduleLocked = (window.adminData && window.adminData.schedule_locked) ? true : false;
                             const allArrowButtons = [];
 
-                            // createControlGroup copied from previous inline code (keeps same behaviour)
                             function createControlGroup(title, isWinter) {
                                 const group = document.createElement('div');
                                 group.style.textAlign = 'center';
@@ -2527,7 +2359,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 return group;
                             }
 
-                            // enableTdSwap and buildTableForSemester functions (copied behaviour)
                             function enableTdSwap(tableEl) {
                                 const rows = tableEl.querySelectorAll('tbody tr');
                                 rows.forEach((tr) => {
@@ -2561,8 +2392,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 return [ev.course, fallbackNameList, typeLine].filter(Boolean).join('<br>');
                             }
 
-                            // Dnevni fond (max 6h/dan po godini/semestru, preko svih predmeta te
-                            // godine kombinovano) - vizuelna potvrda da algoritam poštuje limit.
                             const MAX_DAILY_HOURS = 6;
                             function buildDailyHoursFooter(events) {
                                 const tfoot = document.createElement('tfoot');
@@ -2693,7 +2522,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 oldWrapper.replaceWith(newWrapper);
                             }
 
-                            // MASTER CONTROLS
                             const controlsDiv = document.createElement('div');
                             controlsDiv.style.display = 'flex';
                             controlsDiv.style.justifyContent = 'space-around';
@@ -2707,14 +2535,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                             controlsDiv.appendChild(createControlGroup('Zimski Semestri (1, 3, 5)', true));
 
-                            // Lock button
                             const lockBtnContainer = document.createElement('div');
                             lockBtnContainer.style.display = 'flex';
                             lockBtnContainer.style.alignItems = 'center';
                             lockBtnContainer.style.justifyContent = 'center';
                             lockBtnContainer.style.margin = '10px';
                             const lockBtn = document.createElement('button');
-                            // set initial label/style based on current lock state
                             if (isScheduleLocked) {
                                 lockBtn.textContent = '🔒 Otključaj';
                                 lockBtn.style.cssText = 'padding: 10px 20px; font-size: 14px; cursor: pointer; border: 2px solid #ef4444; background: #ef4444; color: white; border-radius: 6px; font-weight: bold; transition: all 0.3s ease;';
@@ -2723,7 +2549,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 lockBtn.style.cssText = 'padding: 10px 20px; font-size: 14px; cursor: pointer; border: 2px solid #f59e0b; background: #f59e0b; color: white; border-radius: 6px; font-weight: bold; transition: all 0.3s ease;';
                             }
                             lockBtnContainer.appendChild(lockBtn);
-                            // ensure arrow buttons reflect initial lock state
                             setTimeout(() => {
                                 allArrowButtons.forEach(btn => {
                                     if (isScheduleLocked) {
@@ -2738,9 +2563,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 });
                             }, 0);
 
-                            // Lock button click handler (calls server API)
                             lockBtn.addEventListener('click', async () => {
-                                // Determine winter and summer schedule IDs based on what's available
                                 let winterScheduleId, summerScheduleId;
                                 if (scheduleIds.length >= 2) {
                                     winterScheduleId = scheduleIds[currentWinterIndex] || scheduleIds[0];
@@ -2771,7 +2594,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                     const data = await response.json();
                                     if (data && data.success) {
-                                        // update UI based on new lock state
                                         if (isScheduleLocked) {
                                             lockBtn.textContent = '🔒 Otkljucaj';
                                             lockBtn.style.background = '#ef4444';
@@ -2794,11 +2616,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                             }
                                         });
 
-                                        // update global flag so subsequent loads see correct state
                                         if (window.adminData) window.adminData.schedule_locked = isScheduleLocked;
                                     } else {
                                         console.error('Failed to save lock state', data && data.message);
-                                        // revert
                                         isScheduleLocked = !isScheduleLocked;
                                         alert('Neuspeh pri čuvanju statusa zaključavanja: ' + (data && data.message ? data.message : 'Nepoznata greška'));
                                     }
@@ -2812,7 +2632,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                             controlsDiv.appendChild(createControlGroup('Ljetnji Semestri (2, 4, 6)', false));
 
-                            // Initial render for all semesters
                             [1, 3, 5, 2, 4, 6].forEach(sem => {
                                 const schedId = scheduleIds[0];
                                 const events = (schedules[schedId] && schedules[schedId][sem]) || [];
@@ -2820,7 +2639,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 container.appendChild(wrapper);
                             });
 
-                            // PDF all
                             const pdfAllBtn = document.createElement('button');
                             pdfAllBtn.textContent = 'Sačuvaj kompletan raspored kao PDF';
                             pdfAllBtn.className = 'action-button add-button';
@@ -2841,7 +2659,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 if (window.adminData && window.adminData.schedule_locked) {
                                     const ids = window.adminData.locked_schedule_ids || [];
                                     if (ids.length > 0) {
-                                        // Auto-load the most recent locked schedule so admin sees it immediately
                                         (async () => {
                                             const firstId = ids[0];
                                             const statusDiv = document.getElementById('schedule-status');
@@ -2859,7 +2676,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                                     statusDiv.innerHTML = '<p style="color:#ef4444;">Greška: ' + (data.error || 'Nepoznata greška') + '</p>';
                                                     return;
                                                 }
-                                                // Render using shared renderer so locked schedule UI matches generated one
                                                 statusDiv.innerHTML = '<p style="color:#22c55e;">Prikaz zaključanog rasporeda ID ' + firstId + '</p>';
                                                 container.style.display = 'block';
                                                 renderScheduleData(data);
@@ -2868,7 +2684,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                             }
                                         })();
 
-                                        // quick-access buttons removed; auto-load of the most recent locked schedule remains
                                     } else {
                                         lockedDiv.innerHTML = '<em>Nema zaključanih rasporeda.</em>';
                                     }
@@ -2884,7 +2699,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             const statusDiv = document.getElementById('schedule-status');
                             const container = document.getElementById('schedule-container');
 
-                            // Disable dugme i prikaži loading stanje
                             button.disabled = true;
                             button.textContent = 'Generiše se...';
                             button.classList.add('loading');
@@ -2895,8 +2709,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             container.innerHTML = '';
 
                             try {
-                                // Pokreni generisanje - ovo se odmah vraća, Java radi u pozadini
-                                // (vidi admin_panel.php akciju 'generateschedule' - proc_open, ne blokira)
                                 const generateRes = await fetch('admin_panel.php?action=generateschedule');
 
                                 if (!generateRes.ok) {
@@ -2928,13 +2740,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     return;
                                 }
 
-                                // Pollinguj dok Java piše napredak u storage/schedule_progress.json
-                                // (vidi ScheduleProgress.java). statusDiv se u potpunosti prekuca na
-                                // SVAKOM tick-u (ne oslanjamo se na cuvanje reference na unutrašnje
-                                // #schedule-progress-text/#schedule-progress-bar) jer postojeći
-                                // auto-load zaključanog rasporeda (vidi IIFE iznad) takođe piše u isti
-                                // statusDiv i može ga u međuvremenu prepisati - sledeći tick (≤1.2s)
-                                // ionako vraća ispravan sadržaj, pa je ovo samo-isceljujuće.
                                 const renderProgress = (pollData) => {
                                     const totalSchedules = pollData.total_schedules || 6;
                                     const totalCourses = pollData.total_courses || 0;
@@ -2955,7 +2760,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                 const finalData = await new Promise((resolve, reject) => {
                                     const startedAt = Date.now();
-                                    const maxWaitMs = 10 * 60 * 1000; // safety - ne pollinguj vjecno ako proces crash-uje
+                                    const maxWaitMs = 10 * 60 * 1000;
 
                                     const poll = async () => {
                                         try {
@@ -2993,16 +2798,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     return;
                                 }
 
-                                // Ako je uspešno generisano, prikaži poruku o uspehu
                                 statusDiv.innerHTML = '<p style="color: #22c55e; padding: 12px; background: rgba(34, 197, 94, 0.1); border-radius: 8px; border: 1px solid #22c55e;">✓ ' + finalData.message + '</p>';
 
-                                // Sada učitaj i prikaži generisani raspored
                                 container.style.display = 'block';
 
-                                // Generisanje je već završeno i podaci su sačuvani u bazi - ako ovaj
-                                // fetch omane (npr. prolazni hiccup odmah nakon dugog pozadinskog
-                                // pokretanja), probaj ponovo umjesto da tjeramo admina da ponovo
-                                // pokreće cijelo generisanje.
                                 let data;
                                 let lastLoadErr = null;
                                 for (const delayMs of [0, 800, 2000, 4000]) {
@@ -3019,9 +2818,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     }
                                 }
                                 if (lastLoadErr) {
-                                    // Raspored JE uspješno generisan (finalData to potvrđuje) - ovo je
-                                    // omanulo samo pri UČITAVANJU prikaza, pa ne treba plašiti admina
-                                    // generičkom tehničkom greškom. Prikaz će se pojaviti na osvježenje.
                                     statusDiv.innerHTML += '<p style="color: #f59e0b; margin-top: 10px; padding: 12px; background: rgba(245, 158, 11, 0.1); border-radius: 8px; border: 1px solid #f59e0b;">Raspored je uspješno sačuvan, ali prikaz nije mogao da se učita. Osvježite stranicu (F5) da vidite rezultat.</p>';
                                     button.disabled = false;
                                     button.textContent = 'Generiši raspored časova';
@@ -3035,8 +2831,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     button.classList.remove('loading');
                                     return;
                                 }
-                                // Nova struktura: data.schedules[scheduleId][semester] = events[]
-                                // data.schedule_ids = [id1, id2, ...]
 
                                 const schedules = data.schedules || {};
                                 const scheduleIds = data.schedule_ids || [];
@@ -3049,7 +2843,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     return;
                                 }
 
-                                // Skupi sve događaje za vremenske slotove
                                 const allEvents = [];
                                 scheduleIds.forEach(sid => {
                                     Object.keys(schedules[sid] || {}).forEach(sem => {
@@ -3061,11 +2854,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     new Set(allEvents.map(e => e.start + '-' + e.end))
                                 ).sort();
 
-                                // State: zimski i ljetnji indeksi
                                 let currentWinterIndex = 0;
                                 let currentSummerIndex = 0;
 
-                                // --- MASTER CONTROLS (ZIMSKI / LJETNJI) ---
                                 const controlsDiv = document.createElement('div');
                                 controlsDiv.style.display = 'flex';
                                 controlsDiv.style.justifyContent = 'space-around';
@@ -3078,9 +2869,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                 container.appendChild(controlsDiv);
 
-                                // Lock state management
-                                let isScheduleLocked = false; //zakljucavanje rasporeda
-                                const allArrowButtons = []; //zakljucavanje rasporeda
+                                let isScheduleLocked = false;
+                                const allArrowButtons = [];
 
                                 function createControlGroup(title, isWinter) {
                                     const group = document.createElement('div');
@@ -3102,7 +2892,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     leftBtn.innerHTML = '◀';
                                     leftBtn.className = 'nav-arrow';
                                     leftBtn.style.cssText = 'font-size: 20px; padding: 5px 12px; cursor: pointer; border: none; background: #3b82f6; color: white; border-radius: 6px;';
-                                    allArrowButtons.push(leftBtn); //zakljucavanje rasporeda
+                                    allArrowButtons.push(leftBtn);
 
                                     const info = document.createElement('span');
                                     info.innerHTML = 'Verzija 1';
@@ -3112,20 +2902,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     rightBtn.innerHTML = '▶';
                                     rightBtn.className = 'nav-arrow';
                                     rightBtn.style.cssText = 'font-size: 20px; padding: 5px 12px; cursor: pointer; border: none; background: #3b82f6; color: white; border-radius: 6px;';
-                                    allArrowButtons.push(rightBtn); //zakljucavanje rasporeda
-
+                                    allArrowButtons.push(rightBtn);
 
                                     const updateState = () => {
                                         const idx = isWinter ? currentWinterIndex : currentSummerIndex;
                                         info.innerHTML = 'Verzija ' + (idx + 1);
 
-                                        //zakljucavanje rasporeda
                                         leftBtn.disabled = idx === 0 || isScheduleLocked;
                                         leftBtn.style.opacity = (idx === 0 || isScheduleLocked) ? '0.5' : '1';
 
                                         rightBtn.disabled = idx === scheduleIds.length - 1 || isScheduleLocked;
                                         rightBtn.style.opacity = (idx === scheduleIds.length - 1 || isScheduleLocked) ? '0.5' : '1';
-
 
                                         leftBtn.disabled = idx === 0;
                                         leftBtn.style.opacity = idx === 0 ? '0.5' : '1';
@@ -3133,13 +2920,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         rightBtn.disabled = idx === scheduleIds.length - 1;
                                         rightBtn.style.opacity = idx === scheduleIds.length - 1 ? '0.5' : '1';
 
-                                        // Update relevant tables
                                         const sems = isWinter ? [1, 3, 5] : [2, 4, 6];
                                         sems.forEach(s => updateSemesterTable(s));
                                     };
 
                                     leftBtn.addEventListener('click', () => {
-                                        if (isScheduleLocked) return; //zakljucavanje rasporeda
+                                        if (isScheduleLocked) return;
                                         if (isWinter) {
                                             if (currentWinterIndex > 0) currentWinterIndex--;
                                         } else {
@@ -3149,7 +2935,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     });
 
                                     rightBtn.addEventListener('click', () => {
-                                        if (isScheduleLocked) return; //zakljucavanje rasporeda
+                                        if (isScheduleLocked) return;
                                         if (isWinter) {
                                             if (currentWinterIndex < scheduleIds.length - 1) currentWinterIndex++;
                                         } else {
@@ -3158,7 +2944,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         updateState();
                                     });
 
-                                    // Initial call
                                     setTimeout(updateState, 0);
 
                                     controls.appendChild(leftBtn);
@@ -3172,8 +2957,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                 controlsDiv.appendChild(createControlGroup('Zimski Semestri (1, 3, 5)', true));
 
-                                //Zakljucavanje rasporeda - START
-                                // Lock button
                                 const lockBtnContainer = document.createElement('div');
                                 lockBtnContainer.style.display = 'flex';
                                 lockBtnContainer.style.alignItems = 'center';
@@ -3185,42 +2968,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 lockBtn.style.cssText = 'padding: 10px 20px; font-size: 14px; cursor: pointer; border: 2px solid #f59e0b; background: #f59e0b; color: white; border-radius: 6px; font-weight: bold; transition: all 0.3s ease;';
 
                                 lockBtn.addEventListener('click', async () => {
-                                    // Determine winter and summer schedule IDs based on what's available
-                                    // If we have multiple schedules, use different ones for winter/summer
-                                    // If only 1 schedule, use it for both
                                     let winterScheduleId, summerScheduleId;
 
                                     if (scheduleIds.length >= 2) {
-                                        // Multiple schedules: use first for winter, second for summer
                                         winterScheduleId = scheduleIds[currentWinterIndex] || scheduleIds[0];
                                         summerScheduleId = scheduleIds[currentSummerIndex] || scheduleIds[1] || scheduleIds[0];
                                     } else if (scheduleIds.length === 1) {
-                                        // Only 1 schedule: use it for both
                                         winterScheduleId = scheduleIds[0];
                                         summerScheduleId = scheduleIds[0];
                                     } else {
-                                        // No schedules at all
                                         console.error('✗ No schedule IDs found');
                                         alert('Greška: Nema dostupnih rasporeda.');
                                         return;
                                     }
 
-                                    // console.log('=== LOCK TOGGLE ===');
-                                    // console.log('All Available Schedule IDs:', scheduleIds);
-                                    // console.log('Winter Index:', currentWinterIndex);
-                                    // console.log('Summer Index:', currentSummerIndex);
-                                    // console.log('Winter Schedule ID to lock:', winterScheduleId);
-                                    // console.log('Summer Schedule ID to lock:', summerScheduleId);
-
                                     isScheduleLocked = !isScheduleLocked;
 
-                                    // console.log('Winter scheduleId: ',winterScheduleId);
-                                    // console.log('Summer schedule Id: ',summerScheduleId);
-                                    // console.log('Is Locked:', isScheduleLocked);
-                                    // console.log('==================');
-
-
-                                    // Make AJAX call to API
                                     try {
                                         const payload = {
                                             action: 'toggle_lock',
@@ -3228,8 +2991,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                             winter_schedule_id: winterScheduleId,
                                             summer_schedule_id: summerScheduleId
                                         };
-
-                                        // console.log('Sending payload:', JSON.stringify(payload, null, 2));
 
                                         const response = await fetch('../api/schedule_lock.php', {
                                             method: 'POST',
@@ -3243,9 +3004,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         console.log('API Response:', data);
 
                                         if (data.success) {
-                                            // console.log('✓ Lock state saved:', data.message);
 
-                                            // Update button appearance AFTER API succeeds
                                             if (isScheduleLocked) {
                                                 lockBtn.textContent = '🔒 Otkljucaj';
                                                 lockBtn.style.background = '#ef4444';
@@ -3256,7 +3015,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                                 lockBtn.style.borderColor = '#f59e0b';
                                             }
 
-                                            // Update all arrow buttons AFTER API succeeds
                                             allArrowButtons.forEach(btn => {
                                                 if (isScheduleLocked) {
                                                     btn.disabled = true;
@@ -3270,20 +3028,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                             });
                                         } else {
                                             console.error('✗ Failed to save lock state:', data.message);
-                                            // Revert the toggle if API call failed
                                             isScheduleLocked = !isScheduleLocked;
                                         }
                                     } catch (error) {
                                         console.error('✗ API call error:', error);
-                                        // Revert the toggle if API call failed
                                         isScheduleLocked = !isScheduleLocked;
                                     }
                                 });
 
                                 lockBtnContainer.appendChild(lockBtn);
                                 controlsDiv.appendChild(lockBtnContainer);
-
-                                //Zakljucavanje rasporeda - END
 
                                 controlsDiv.appendChild(createControlGroup('Ljetnji Semestri (2, 4, 6)', false));
 
@@ -3345,7 +3099,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     wrapper.style.padding = '20px';
                                     wrapper.style.background = 'transparent';
 
-                                    // NOVI HEADER BEZ STRELICA (Kontrola je sada na vrhu)
                                     const header = document.createElement('div');
                                     header.style.textAlign = 'center';
                                     header.style.marginBottom = '15px';
@@ -3359,7 +3112,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     header.appendChild(h3);
                                     wrapper.appendChild(header);
 
-                                    // Tabela
                                     if (!events || events.length === 0) {
                                         const noData = document.createElement('p');
                                         noData.textContent = 'Nema podataka za ovaj raspored.';
@@ -3421,7 +3173,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         wrapper.appendChild(table);
                                         enableTdSwap(table);
 
-                                        // PDF dugme
                                         const pdfBtn = document.createElement('button');
                                         pdfBtn.textContent = 'Sačuvaj kao PDF';
                                         pdfBtn.className = 'action-button add-button';
@@ -3439,7 +3190,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     const oldWrapper = document.getElementById('semester-wrapper-' + sem);
                                     if (!oldWrapper) return;
 
-                                    // Determine if winter or summer
                                     const isWinter = (sem % 2 !== 0);
                                     const schedIdx = isWinter ? currentWinterIndex : currentSummerIndex;
 
@@ -3450,7 +3200,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     oldWrapper.replaceWith(newWrapper);
                                 }
 
-                                // Helper function for Exams (List View)
                                 function buildSimpleScheduleTable(titleText, events, idSuffix) {
                                     const wrapper = document.createElement('div');
                                     wrapper.className = 'semester-wrapper';
@@ -3493,11 +3242,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     ['Datum', 'Dan', 'Vrijeme', 'Predmet', 'Sala'].forEach(text => {
                                         const th = document.createElement('th');
                                         th.textContent = text;
-                                        // Reuse existing styles logic via class, but enforce headers
-                                        // trHead.appendChild(th);
                                     });
 
-                                    // Or better, stick to valid DOM
                                     const headers = ['Datum', 'Dan', 'Vrijeme', 'Predmet', 'Sala'];
                                     headers.forEach(h => {
                                         const th = document.createElement('th');
@@ -3510,7 +3256,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                     const tbody = document.createElement('tbody');
 
-                                    // Sort events by date and time
                                     events.sort((a, b) => {
                                         const dateA = a.date || '';
                                         const dateB = b.date || '';
@@ -3521,27 +3266,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     events.forEach(ev => {
                                         const tr = document.createElement('tr');
 
-                                        // Date
                                         const tdDate = document.createElement('td');
                                         tdDate.textContent = ev.date || '-';
                                         tr.appendChild(tdDate);
 
-                                        // Day
                                         const tdDay = document.createElement('td');
                                         tdDay.textContent = ev.day;
                                         tr.appendChild(tdDay);
 
-                                        // Time
                                         const tdTime = document.createElement('td');
                                         tdTime.textContent = ev.start + ' - ' + ev.end;
                                         tr.appendChild(tdTime);
 
-                                        // Course
                                         const tdCourse = document.createElement('td');
                                         tdCourse.textContent = ev.course;
                                         tr.appendChild(tdCourse);
 
-                                        // Room
                                         const tdRoom = document.createElement('td');
                                         tdRoom.textContent = ev.room;
                                         tr.appendChild(tdRoom);
@@ -3552,7 +3292,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     table.appendChild(tbody);
                                     wrapper.appendChild(table);
 
-                                    // Print button for exams
                                     const pdfBtn = document.createElement('button');
                                     pdfBtn.textContent = 'Sačuvaj kolokvijume kao PDF';
                                     pdfBtn.className = 'action-button add-button';
@@ -3565,7 +3304,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     return wrapper;
                                 }
 
-                                // Inicijalni prikaz - svi semestri sa prvim rasporedom
                                 [1, 3, 5, 2, 4, 6].forEach(sem => {
                                     const schedId = scheduleIds[0];
                                     const events = (schedules[schedId] && schedules[schedId][sem]) || [];
@@ -3573,7 +3311,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     container.appendChild(wrapper);
                                 });
 
-                                // Dugme za PDF svih
                                 const pdfAllBtn = document.createElement('button');
                                 pdfAllBtn.textContent = 'Sačuvaj kompletan raspored kao PDF';
                                 pdfAllBtn.className = 'action-button add-button';
@@ -3581,13 +3318,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 pdfAllBtn.addEventListener('click', saveFullScheduleAsPDF);
                                 container.appendChild(pdfAllBtn);
 
-                                // --- EXAM TABLE (Raspored Kolokvijuma) ---
                                 if (data.exams && data.exams.length > 0) {
                                     const exWrapper = buildSimpleScheduleTable('Raspored kolokvijuma (Ispitni rokovi)', data.exams, 'exams');
                                     container.appendChild(exWrapper);
                                 }
 
-                                // Vrati dugme u normalno stanje
                                 button.disabled = false;
                                 button.textContent = 'Generiši raspored časova';
                                 button.classList.remove('loading');
@@ -3642,7 +3377,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     y = 40;
                                 }
 
-                                // Naslov semestra (uzimamo h3 iznad tabele)
                                 const title = table.previousSibling?.textContent || `Semestar ${index + 1}`;
                                 doc.setFontSize(14);
                                 doc.text(title, 40, y);
@@ -3685,7 +3419,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     styles: baseStyles,
                                     headStyles: {
                                         ...baseStyles,
-                                        fillColor: [15, 23, 42] // tamna (kao tvoj UI)
+                                        fillColor: [15, 23, 42]
                                     },
                                     bodyStyles: baseStyles,
                                     columnStyles
@@ -3695,15 +3429,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             doc.save('kompletan_raspored_casova.pdf');
                         }
                     </script>
-                    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.25/jspdf.plugin.autotable.min.js"></script>
-
 
                     <script>
                         function saveTableAsPDF(table, semester) {
                             const {jsPDF} = window.jspdf;
                             const doc = new jsPDF('landscape', 'pt', 'a4');
 
-                            // AKTIVIRAJ FONT
                             doc.setFont("DejaVuSans", "normal");
                             doc.setFontSize(16);
                             doc.text(`Raspored časova – ${semester}. semestar`, 40, 40);
@@ -3735,12 +3466,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             const rows = [];
                             const headers = [];
 
-                            // headeri
                             table.querySelectorAll('thead th').forEach(th => {
                                 headers.push(normalizeCellText(th.textContent));
                             });
 
-                            // redovi
                             table.querySelectorAll('tbody tr').forEach(tr => {
                                 const row = [];
                                 tr.querySelectorAll('td').forEach(td => {
@@ -3782,11 +3511,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     </script>
 
                     <script>
-                        // Sve kolokvijume (K1 + K2) i završni ispit, grupisano po semestru - jedna
-                        // stranica po semestru koji ima podataka, sortirano po datumu unutar semestra.
-                        // Koristi window.allExams (isti podaci koje puni renderScheduleData) umjesto
-                        // trenutno prikazane sedmične mreže, da PDF ne zavisi od toga koji je Tip/Semestar
-                        // trenutno izabran u filterima.
                         function saveColloquiumScheduleAsPDF() {
                             const events = window.allExams || [];
                             if (events.length === 0) {
@@ -3851,7 +3575,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     styles: baseStyles,
                                     headStyles: {
                                         ...baseStyles,
-                                        fillColor: [147, 51, 234] // ljubicasta (kao dugme 'Generiši kolokvijume')
+                                        fillColor: [147, 51, 234]
                                     },
                                     bodyStyles: baseStyles
                                 });
@@ -3877,8 +3601,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             const statusDiv = document.getElementById('schedule-status');
                             const container = document.getElementById('schedule-container');
 
-                            // if(!confirm("Da li ste sigurni da želite generisati kolokvijume?")) return;
-
                             button.disabled = true;
                             const originalText = button.textContent;
                             button.textContent = 'Generiše se...';
@@ -3887,8 +3609,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             statusDiv.innerHTML = '<p style="color: #9333ea;">Generisanje kolokvijuma u toku, molimo sačekajte...</p>';
 
                             try {
-                                // Pokreni generisanje - ovo se odmah vraća, Java radi u pozadini
-                                // (vidi admin_panel.php akciju 'generatecolloquiums' - proc_open, ne blokira).
                                 const res = await fetch('admin_panel.php?action=generatecolloquiums');
                                 if (!res.ok) throw new Error('HTTP error ' + res.status);
 
@@ -3905,10 +3625,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     return;
                                 }
 
-                                // Pollinguj dok Java piše napredak u storage/colloquium_progress.json.
                                 const finalData = await new Promise((resolve, reject) => {
                                     const startedAt = Date.now();
-                                    const maxWaitMs = 10 * 60 * 1000; // safety - ne pollinguj vjecno ako proces crash-uje
+                                    const maxWaitMs = 10 * 60 * 1000;
 
                                     const poll = async () => {
                                         try {
@@ -3945,7 +3664,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                 statusDiv.innerHTML = '<p style="color: #22c55e; padding: 12px; background: rgba(34, 197, 94, 0.1); border-radius: 8px; border: 1px solid #22c55e;">✓ ' + finalData.message + '</p>';
 
-                                // Refresh schedule
                                 const schedRes = await fetch('admin_panel.php?action=getschedule');
                                 const schedData = await schedRes.json();
                                 if (schedData.error) {
@@ -3967,7 +3685,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             }
                         });
 
-                        // COLLOQUIUM RENDERING LOGIC
                         function renderColloquiums() {
                             const container = document.getElementById('colloquium-container');
                             const typeSelect = document.getElementById('coll-type-select');
@@ -3978,7 +3695,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             const type = typeSelect.value;
                             const sem = parseInt(semSelect.value);
 
-                            // Filter events
                             const filtered = window.allExams.filter(e => e.type === type && e.semester === sem);
 
                             container.innerHTML = '';
@@ -3988,7 +3704,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 return;
                             }
 
-                            // Group by Week
                             const getMonday = (d) => {
                                 d = new Date(d);
                                 const day = d.getDay(), diff = d.getDate() - day + (day == 0 ? -6 : 1);
@@ -4010,7 +3725,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 const weekDiv = document.createElement('div');
                                 weekDiv.className = 'semester-wrapper';
                                 weekDiv.style.marginBottom = '30px';
-                                // Gold border override
                                 weekDiv.style.border = '2px solid #ecc94b';
                                 weekDiv.style.padding = '15px';
                                 weekDiv.style.borderRadius = '8px';
@@ -4023,13 +3737,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 h4.innerHTML = `Sedmica ${idx + 1} <small style='color:#ccc; font-weight:normal; font-size:0.7em;'>(Početak sedmice: ${weekStart})</small>`;
                                 weekDiv.appendChild(h4);
 
-                                // Build Grid Table
                                 const table = document.createElement('table');
                                 table.className = 'schedule-table';
                                 table.style.width = '100%';
                                 table.style.borderCollapse = 'collapse';
 
-                                // Header
                                 const thead = document.createElement('thead');
                                 const trH = document.createElement('tr');
                                 ['Vrijeme', 'Ponedjeljak', 'Utorak', 'Srijeda', 'Četvrtak', 'Petak', 'Subota'].forEach(h => {
@@ -4041,9 +3753,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 thead.appendChild(trH);
                                 table.appendChild(thead);
 
-                                // Body
                                 const tbody = document.createElement('tbody');
-                                // Get unique time slots for this week
                                 const slots = Array.from(new Set(events.map(e => e.start + '-' + e.end))).sort();
 
                                 slots.forEach(slot => {
@@ -4053,9 +3763,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     tdTime.classList.add('no-drag');
                                     tr.appendChild(tdTime);
 
-                                    // e.day je vec broj 1..7 (admin_panel.php normalizuje preko
-                                    // dayNameToWeekdayNum prije slanja - baza cuva ime dana kao
-                                    // varchar, npr. "ponedeljak", ne "Ponedjeljak").
                                     const getDayIdx = (day) => {
                                         const n = parseInt(day, 10);
                                         return Number.isFinite(n) ? n : 0;
@@ -4066,8 +3773,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         const cellEvs = events.filter(e => getDayIdx(e.day) === d && (e.start + '-' + e.end) === slot);
 
                                         if (cellEvs.length > 0) {
-                                            td.innerHTML = cellEvs.map(e => `<strong style="color:#ecc94b">${e.course}</strong><br>(${e.is_online ? 'ONLINE' : (e.room || '')})`).join('<br>'); // Highlight course
-                                            // Make cell border subtle but distinct
+                                            td.innerHTML = cellEvs.map(e => `<strong style="color:#ecc94b">${e.course}</strong><br>(${e.is_online ? 'ONLINE' : (e.room || '')})`).join('<br>');
                                             td.style.border = '1px solid #444';
                                         }
                                         tr.appendChild(td);
@@ -4092,7 +3798,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     break;
 
                 case 'zauzetost':
-                    // 1. Get Academic Year
                     $year_id = 0;
                     $year_label = "Nije definisana";
                     $stmtYear = $pdo->query("SELECT id, year_label FROM academic_year WHERE is_active = TRUE LIMIT 1");
@@ -4101,7 +3806,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $year_label = $y['year_label'];
                     }
 
-                    // 2. Define Time Slots
                     $slots = [
                         ['08:00', '09:00'], ['09:00', '10:00'], ['10:00', '11:00'],
                         ['11:00', '12:00'], ['12:00', '13:00'], ['13:00', '14:00'],
@@ -4110,10 +3814,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         ['20:00', '21:00']
                     ];
 
-                    // 3. Get Rooms
                     $rooms = $occupancyService->getRooms();
 
-                    // 4. Get Occupancy Data
                     $occupancy = ($year_id > 0) ? $occupancyService->getOccupancy($year_id) : [];
 
                     $days = [
@@ -4211,7 +3913,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         </table>
                     </div>
 
-                    <!-- Occupancy Modal -->
                     <div id="occupancyModal" class="occupancy-modal">
                         <div class="occupancy-modal-content">
                             <h3>Upravljanje terminom</h3>
@@ -4264,10 +3965,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             const form = document.getElementById('occupancyForm');
                             const btnSave = form.querySelector('button[type="submit"]');
 
-                            // Initial state: Disable save button
                             btnSave.disabled = true;
 
-                            // Enable save only when a faculty is selected
                             facultySelect.addEventListener('change', function () {
                                 if (this.value) {
                                     btnSave.disabled = false;
@@ -4277,8 +3976,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             });
 
                             btnDelete.addEventListener('click', function () {
-                                // To remove reservation, we submit with EMPTY faculty code.
-                                // But since select is required, we must disable validation or remove attribute momentarily
                                 facultySelect.removeAttribute('required');
                                 facultySelect.value = "";
                                 form.submit();
@@ -4338,14 +4035,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 selectionsInput.value = JSON.stringify(data);
                                 infoText.innerText = `Odabrali ste ${selectedCells.length} termin(a).`;
 
-                                // Preset the faculty if only one cell is selected and it's already occupied
                                 if (selectedCells.length === 1) {
                                     facultySelect.value = selectedCells[0].dataset.faculty || "";
                                 } else {
                                     facultySelect.value = "";
                                 }
 
-                                // Trigger change to update button state and warnings
                                 facultySelect.dispatchEvent(new Event('change'));
                                 modal.style.display = 'block';
                             }
@@ -4365,7 +4060,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 }
                             }
 
-                            // Close modal on escape
                             document.addEventListener('keydown', (e) => {
                                 if (e.key === 'Escape') closeOccupancyModal();
                             });
@@ -4375,7 +4069,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     break;
 
                 default:
-                    // Ako stranica nije pronađena, prikaži početnu
                     echo "<script>window.location.href='?page=pocetna';</script>";
                     break;
                 }

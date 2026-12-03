@@ -1,12 +1,8 @@
 <?php
 session_start();
 
-require __DIR__ . '/../../vendor/autoload.php';
+require_once __DIR__ . '/../includes/mailer.php';
 require_once __DIR__ . '/../../config/dbconnection.php';
-
-use PHPMailer\PHPMailer\PHPMailer;
-use PHPMailer\PHPMailer\SMTP;
-use PHPMailer\PHPMailer\Exception;
 
 // if($_GET['key'] !== 'token sa cron joba.org ili neceg drugog') exit('Pristup nije dozvoljen');
 // Tek moguce kad se aplikacija digne na server
@@ -55,28 +51,19 @@ $emails = $emails_test;
 
 function sendReminderEmail($emails){
     foreach($emails as $prof){
-        $mail = new PHPMailer(true);
-        try{
-             $mail->SMTPDebug = SMTP::DEBUG_OFF;
-            $mail->isSMTP();
-            $mail->Host = 'smtp-relay.brevo.com'; 
-            $mail->SMTPAuth = true;
-            $mail->Username = '9d2675001@smtp-brevo.com';
-            $mail->Password = 'Sa83rFy5AfqcbTHN'; 
-            $mail->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
-            $mail->Port = 587;
+        $sent = send_local_mail(
+            $prof['email'],
+            'Podsjetnik: Popunite Raspored',
+            "Poštovani {$prof['full_name']},\n\nMolimo izaberite sedmice u kojima će se održati kolokvijum u što kraćem roku.\n\nUniverzitet Mediteran",
+            'raspored@localhost',
+            'Univerzitet Mediteran FIT'
+        );
 
-            $mail->setFrom('aleksabojovic1b@gmail.com','Univerzitet Mediteran FIT');
-            $mail->addAddress($prof['email']);
-            $mail->Subject = 'Podsjetnik: Popunite Raspored';
-            $mail->Body = "Poštovani {$prof['full_name']},\n\nMolimo izaberite sedmice u kojima će se održati kolokvijum u što kraćem roku.\n\nUniverzitet Mediteran";  
-            $mail->send();
+        if ($sent) {
             echo "Poslat mejl profesoru {$prof['email']} \n";
-            
-        }catch(Exception $e){
-            error_log("Greška za {$prof['email']}: " . $mail->ErrorInfo);
+        } else {
+            error_log("Greška za {$prof['email']}: lokalna dostava nije uspjela");
         }
-        $mail->clearAddresses();
     }
     return true;
 }

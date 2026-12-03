@@ -1,35 +1,26 @@
 <?php
-// start sesije
 session_start();
-// ucitavanje db konekcije
 require_once __DIR__ . '/../../config/dbconnection.php';
-// ucitavanje occupancy servisa
 require_once __DIR__ . '/../../src/services/OccupancyService.php';
 $occupancyService = new OccupancyService($pdo);
-// logout handler
 if (isset($_GET['logout'])) {
     session_unset();
     session_destroy();
     header('Location: ./authorization.php');
     exit;
 }
-// provjera da li je user ulogovan
 if (!isset($_SESSION['user_id'])) {
     header('Location: authorization.php');
     exit;
 }
-// provjera da li je profesor ulogovan
 if (!isset($_SESSION['professor_id'])) {
     header('Location: authorization.php');
     exit;
 }
 
-// inicijalizacija poruka za UI
 $successMessage = null;
 $errorMessage = null;
-// profesor id iz sesije
 $professorId = (int)$_SESSION['professor_id'];
-// ucitavanje podataka o profesoru
 $stmt = $pdo->prepare("
     SELECT p.id, p.full_name, p.email, u.username
     FROM professor p
@@ -38,14 +29,12 @@ $stmt = $pdo->prepare("
 ");
 $stmt->execute([$professorId]);
 $currentProfessor = $stmt->fetch(PDO::FETCH_ASSOC);
-// fallback ako profesor nije aktivan / ne postoji
 if (!$currentProfessor) {
     session_unset();
     session_destroy();
     header('Location: ./authorization.php');
     exit;
 }
-// helper funkcija za generisanje username-a iz imena
 function buildUsernameFromFullName(string $fullName): string
 {
     $fullName = strtolower(trim(preg_replace('/\s+/', ' ', $fullName)));
@@ -59,7 +48,6 @@ function buildUsernameFromFullName(string $fullName): string
     return $first . '.' . $last;
 }
 
-// ucitavanje postojece raspolozivosti profesora
 $stmt = $pdo->prepare("
     SELECT weekday, start_time, end_time
     FROM professor_availability
@@ -68,7 +56,6 @@ $stmt = $pdo->prepare("
 ");
 $stmt->execute([$professorId]);
 $existingAvailability = $stmt->fetchAll(PDO::FETCH_ASSOC);
-// JSON handler for availability saves (used by professor_tabs.js)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $contentType = $_SERVER['CONTENT_TYPE'] ?? '';
     if (stripos($contentType, 'application/json') !== false) {
@@ -138,10 +125,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 }
-// POST router za profile/password update
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
-// akcija: update profila
     if ($action === 'update_profile') {
         $fullName = trim($_POST['full_name'] ?? '');
         if ($fullName === '') {
@@ -171,7 +156,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
         }
-    } // akcija: update passworda
+    }
     elseif ($action === 'update_password') {
         $oldPassword = $_POST['old_password'] ?? '';
         $newPassword = $_POST['new_password'] ?? '';
@@ -211,7 +196,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Profil Profesora</title>
 
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="../assets/vendor/bootstrap/bootstrap.min.css">
 
     <link rel="stylesheet" href="../assets/css/base.css"/>
     <link rel="stylesheet" href="../assets/css/fields.css"/>
@@ -223,16 +208,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <link rel="stylesheet" href="../assets/css/profesor_profile.css">
     <link rel="stylesheet" href="../assets/css/admin.css"/>
     <link rel="stylesheet" href="../assets/css/professor_notes_modal.css">
-    <link href="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.css" rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/locales-all.global.min.js"></script>
-
+    <script src="../assets/vendor/fullcalendar/index.global.min.js"></script>
+    <script src="../assets/vendor/fullcalendar/locales-all.global.min.js"></script>
 
 </head>
 <body>
-<!-- header partial include -->
 <?php require __DIR__ . '/partials/header.php'; ?>
-<!-- glavni container -->
 <div class="container mt-4">
     <h2>Profil Profesora</h2>
     <?php if ($errorMessage): ?>
@@ -241,7 +222,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <?php if ($successMessage): ?>
         <div class="alert alert-success"><?php echo htmlspecialchars($successMessage); ?></div>
     <?php endif; ?>
-    <!-- navigacija tabova -->
     <ul class="nav nav-tabs" id="profTab" role="tablist">
         <li class="nav-item" role="presentation">
             <button class="nav-link active" id="tab-profile" data-bs-toggle="tab" data-bs-target="#profileTab"
@@ -280,7 +260,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </ul>
 
     <div class="tab-content mt-3">
-        <!-- PROFILE TAB -->
         <div class="tab-pane fade show active" id="profileTab">
             <div class="edit-controls mb-3">
                 <button id="toggleEditBtn" class="btn btn-secondary">Edit profil</button>
@@ -312,15 +291,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
         </div>
 
-        <!-- EVENTS / NOTES TAB -->
         <div class="tab-pane fade" id="eventsTab">
-
 
             <div class="alert alert-info">
                 Kliknite na dan da dodate napomenu.
             </div>
 
-            <!-- TAMNI HEADER SA BLOKOVIMA (LEGENDA) -->
             <div class="calendar-legend-bar">
                 <div class="legend-title">
                     Kalendar događaja
@@ -333,12 +309,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 </div>
             </div>
 
-            <!-- BIJELI KALENDAR ISPOD -->
             <div id="events-calendar"></div>
         </div>
 
-
-        <!-- COURSES TAB -->
         <div class="tab-pane fade" id="coursesTab">
             <h3>Moji predmeti i izbor nedjelje kolokvijuma</h3>
             <div id="colloquiumMessage" class="alert d-none mb-3"></div>
@@ -473,7 +446,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <?php endif; ?>
         </div>
 
-        <!-- AVAILABILITY TAB -->
         <div class="tab-pane fade" id="availabilityTab">
             <h3>Raspoloživost</h3>
 
@@ -530,7 +502,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
         </div>
 
-        <!-- OCCUPANCY TAB -->
         <div class="tab-pane fade" id="occupancyTab">
             <?php
             $y = $occupancyService->getActiveYear();
@@ -622,14 +593,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </div>
 
         </div>
-        <!-- SCHEDULE TAB -->
         <div class="tab-pane fade" id="scheduleTab">
             <h3>Moj raspored časova</h3>
             <div id="professor-schedule-container"></div>
         </div>
     </div>
 
-    <!-- password modal -->
     <div class="modal fade" id="passwordModal" tabindex="-1">
         <div class="modal-dialog">
             <div class="modal-content">
@@ -662,7 +631,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
     </div>
 
-    <!-- note modal -->
     <div id="noteModal" class="note-modal hidden">
         <div class="note-modal-content">
             <button class="note-modal-close" id="noteModalClose">✖</button>
@@ -678,12 +646,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="../assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
     <script>
         window.SERVER_EXISTING_AVAILABILITY = <?php echo json_encode($existingAvailability); ?>;
     </script>
     <script>
-        // kolokvijum weeks save script
         document.addEventListener('DOMContentLoaded', function () {
             const saveBtn = document.getElementById('saveColloquiumWeeksBtn');
             if (!saveBtn) return;
@@ -711,7 +678,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-
             saveBtn.addEventListener('click', function () {
                 const rows = document.querySelectorAll('#coursesTableBody tr[data-course-id]');
                 const data = [];
@@ -727,7 +693,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     const col2Value = col2Select.value;
                     const examValue = examSelect.value;
 
-                    // Validacija: ako su oba odabrana i nisu "ne odrzava se", col2 > col1
                     if (col1Value && col2Value && col1Value !== '1' && col2Value !== '1') {
                         if (parseInt(col2Value) <= parseInt(col1Value)) {
                             hasValidationError = true;
@@ -740,7 +705,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         row.classList.remove('table-danger');
                     }
 
-                    // Validacija: završni ispit (ako se održava) mora biti poslije Kolokvijuma 2
                     if (examValue && examValue !== '0' && col2Value && col2Value !== '1') {
                         if (parseInt(examValue) <= parseInt(col2Value)) {
                             hasValidationError = true;
@@ -790,9 +754,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </script>
     <script src="../assets/js/professor_tabs.js"></script>
 
-
     <script>
-        // events calendar state varijable
         let eventsCalendar = null;
         let eventsCalendarInitialized = false;
         let holidayDates = new Set();
@@ -804,7 +766,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             setTimeout(initEventsCalendar, 50);
         });
 
-        // init events calendar kada se otvori tab
         function initEventsCalendar() {
 
             if (eventsCalendarInitialized) {
@@ -815,7 +776,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             const calendarEl = document.getElementById('events-calendar');
             if (!calendarEl) return;
 
-// fetch holidays iz professor_api
             fetch('api/professor_api.php?action=get_holidays')
                 .then(r => r.json())
                 .then(data => {
@@ -835,8 +795,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             });
                         });
 
-
-                    // fullcalendar instanca za notes
                     eventsCalendar = new FullCalendar.Calendar(calendarEl, {
                         initialView: 'dayGridMonth',
                         locale: 'mne',
@@ -848,7 +806,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             center: 'title',
                             right: ''
                         },
-                        // render pin ikone za note event
                         eventContent: function (arg) {
                             const note = arg.event.extendedProps.note;
 
@@ -863,7 +820,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                             return {domNodes: [pin]};
                         },
-                        // klik na dan — pravljenje privremenog note eventa
                         dateClick(info) {
                             const event = eventsCalendar.addEvent({
                                 title: '',
@@ -886,7 +842,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                             modal.classList.remove('hidden');
                         },
-                        // loader events (notes) iz baze
                         events: function (fetchInfo, successCallback) {
                             fetch('api/professor_api.php?action=get_notes')
                                 .then(r => r.json())
@@ -905,7 +860,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     successCallback(events);
                                 });
                         },
-                        // highlight praznika i dana sa notes
                         dayCellDidMount(info) {
                             const y = info.date.getFullYear();
                             const m = String(info.date.getMonth() + 1).padStart(2, '0');
@@ -938,7 +892,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 }
                             }
 
-
                             if (notesByDate[dateStr]) {
                                 const frame = info.el.querySelector('.fc-daygrid-day-frame');
                                 if (frame) {
@@ -947,8 +900,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             }
                         },
 
-
-                        // klik na postojeci note event
                         eventClick: function (info) {
                             const modal = document.getElementById('noteModal');
                             const textarea = document.getElementById('noteTextarea');
@@ -965,11 +916,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             window.currentEvent = info.event;
                         },
 
-
                     });
                     const modal = document.getElementById('noteModal');
                     const closeBtn = document.getElementById('noteModalClose');
-// note modal close dugme
                     closeBtn.addEventListener('click', () => {
                         modal.classList.add('hidden');
                     });
@@ -979,7 +928,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             modal.classList.add('hidden');
                         }
                     });
-                    // save note handler
                     document.getElementById('noteSaveBtn').addEventListener('click', () => {
                         const textarea = document.getElementById('noteTextarea');
                         const content = textarea.value.trim();
@@ -1009,7 +957,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             return;
                         }
 
-
                         fetch('api/professor_api.php?action=save_note', {
                             method: 'POST',
                             headers: {'Content-Type': 'application/json'},
@@ -1027,7 +974,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 modal.classList.add('hidden');
                             });
                     });
-                    // delete note handler
                     document.getElementById('noteDeleteBtn').addEventListener('click', () => {
                         const event = window.currentEvent;
                         const noteId = event.extendedProps.noteId;
@@ -1042,7 +988,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             .then(r => r.json())
                             .then(res => {
                                 if (!res.success) return;
-
 
                                 event.remove();
 
@@ -1061,16 +1006,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     </script>
 
-
     <script>
-        // professor schedule calendar script
         document.addEventListener('DOMContentLoaded', function () {
 
             let scheduleCalendar = null;
             let initialized = false;
 
             const tabBtn = document.getElementById('schedule-tab-btn');
-// init schedule calendar na tab open
             tabBtn.addEventListener('shown.bs.tab', function () {
 
                 if (initialized) {
@@ -1106,7 +1048,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 });
 
                 scheduleCalendar.render();
-// fetch schedule iz professor_api
                 fetch('api/professor_api.php?action=get_professor_schedule')
                     .then(r => r.json())
                     .then(data => {
@@ -1139,7 +1080,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         });
     </script>
-
 
 </body>
 </html>

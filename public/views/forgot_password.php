@@ -2,10 +2,8 @@
 session_start();
 require_once __DIR__ . '/../../config/dbconnection.php';
 
-// User must be logged in OR have a reset session started
 if (isset($_SESSION['professor_id'])) {
     $professorId = (int) $_SESSION['professor_id'];
-    // Get professor info
     $stmt = $pdo->prepare("SELECT full_name, email FROM professor WHERE id = ? AND is_active = TRUE");
     $stmt->execute([$professorId]);
     $professor = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -15,10 +13,8 @@ if (isset($_SESSION['professor_id'])) {
         exit;
     }
 } elseif (isset($_SESSION['password_reset_email']) && isset($_SESSION['password_reset_professor_id'])) {
-    // Flow from login page where code was already sent
     $professor = [
         'email' => $_SESSION['password_reset_email'],
-        // We might not have full_name here easily unless we fetch it, but email is what matters for display
         'full_name' => 'Professor' 
     ];
 } else {
@@ -32,7 +28,7 @@ if (isset($_SESSION['professor_id'])) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Reset Lozinke</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="../assets/vendor/bootstrap/bootstrap.min.css">
     <link rel="stylesheet" href="../assets/css/base.css">
     <link rel="stylesheet" href="../assets/css/colors.css">
     <style>
@@ -83,11 +79,9 @@ if (isset($_SESSION['professor_id'])) {
     <div class="reset-container">
         <h3 class="text-center mb-4">Reset Lozinke</h3>
         
-        <!-- Step 1: Send Code -->
         <?php 
         $step1Class = 'active';
         $step2Class = '';
-        // If coming from login and code is already sent
         if (!isset($_SESSION['professor_id']) && isset($_SESSION['password_reset_code'])) {
             $step1Class = '';
             $step2Class = 'active';
@@ -108,7 +102,6 @@ if (isset($_SESSION['professor_id'])) {
             </button>
         </div>
 
-        <!-- Step 2: Enter Code -->
         <div id="step2" class="step <?php echo $step2Class; ?>">
             <p class="text-muted text-center">Unesite 6-cifreni kod koji ste primili na email</p>
             <div class="code-inputs">
@@ -127,7 +120,6 @@ if (isset($_SESSION['professor_id'])) {
             <button id="resendCodeBtn" class="btn btn-link w-100 mt-2">Pošalji ponovo</button>
         </div>
 
-        <!-- Step 3: New Password -->
         <div id="step3" class="step">
             <p class="text-muted text-center">Unesite novu lozinku</p>
             <div id="resetPasswordError" class="alert alert-danger d-none"></div>
@@ -151,26 +143,22 @@ if (isset($_SESSION['professor_id'])) {
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="../assets/vendor/bootstrap/bootstrap.bundle.min.js"></script>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const API_URL = '../api/password_reset.php';
 
-    // Step elements
     const step1 = document.getElementById('step1');
     const step2 = document.getElementById('step2');
     const step3 = document.getElementById('step3');
 
-    // Buttons
     const sendCodeBtn = document.getElementById('sendCodeBtn');
     const verifyCodeBtn = document.getElementById('verifyCodeBtn');
     const resendCodeBtn = document.getElementById('resendCodeBtn');
     const resetPasswordBtn = document.getElementById('resetPasswordBtn');
 
-    // Code inputs
     const codeDigits = document.querySelectorAll('.code-digit');
 
-    // Error displays
     const sendCodeError = document.getElementById('sendCodeError');
     const verifyCodeError = document.getElementById('verifyCodeError');
     const resetPasswordError = document.getElementById('resetPasswordError');
@@ -206,7 +194,6 @@ document.addEventListener('DOMContentLoaded', function() {
         element.classList.add('d-none');
     }
 
-    // Send code
     sendCodeBtn.addEventListener('click', function() {
         hideError(sendCodeError);
         showLoading(sendCodeBtn, true);
@@ -234,7 +221,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
 
-    // Code input handling
     codeDigits.forEach((input, index) => {
         input.addEventListener('input', function(e) {
             const value = e.target.value;
@@ -262,7 +248,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
 
-    // Verify code
     verifyCodeBtn.addEventListener('click', function() {
         hideError(verifyCodeError);
         
@@ -300,7 +285,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
 
-    // Resend code
     resendCodeBtn.addEventListener('click', function() {
         codeDigits.forEach(input => input.value = '');
         hideError(verifyCodeError);
@@ -308,7 +292,6 @@ document.addEventListener('DOMContentLoaded', function() {
         sendCodeBtn.click();
     });
 
-    // Reset password
     resetPasswordBtn.addEventListener('click', function() {
         hideError(resetPasswordError);
         resetPasswordSuccess.classList.add('d-none');
