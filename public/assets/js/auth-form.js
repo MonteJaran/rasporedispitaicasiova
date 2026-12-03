@@ -1,5 +1,4 @@
 document.addEventListener('DOMContentLoaded', function() {
-    // Tab switching functionality
     const tabs = document.getElementById('tabs');
     const stacks = document.getElementById('stacks');
     const tabSignin = document.getElementById('tab-signin');
@@ -7,7 +6,6 @@ document.addEventListener('DOMContentLoaded', function() {
     const signinForm = document.getElementById('signin');
     const signupForm = document.getElementById('signup');
 
-    // Tab switching
     function switchTab(tabName) {
         tabs.setAttribute('data-active', tabName);
         stacks.setAttribute('data-active', tabName);
@@ -20,14 +18,12 @@ document.addEventListener('DOMContentLoaded', function() {
             tabSignup.setAttribute('aria-selected', 'true');
         }
 
-        // Clear any existing errors when switching
         clearErrors();
     }
 
     tabSignin.addEventListener('click', () => switchTab('signin'));
     tabSignup.addEventListener('click', () => switchTab('signup'));
 
-    // Password visibility toggle
     const toggleButtons = document.querySelectorAll('.toggle-eye');
     toggleButtons.forEach(button => {
         button.addEventListener('click', function() {
@@ -46,7 +42,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     });
 
-    // Password strength meter
     const passwordInput = document.getElementById('su-password');
     const pwdMeter = document.getElementById('pwd-meter');
 
@@ -80,7 +75,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // Form validation
     function showError(inputId, message) {
         const errorElement = document.querySelector(`[data-error-for="${inputId}"]`);
         if (errorElement) {
@@ -120,7 +114,6 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
 
-        // Additional validation for signup form
         if (form.id === 'signup') {
             const passwordEl = document.getElementById('su-password');
             const confirmEl = document.getElementById('su-confirm');
@@ -136,7 +129,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             }
 
-            // Only validate terms if checkbox exists
             if (termsCheckbox && !termsCheckbox.checked) {
                 showError('su-terms', 'You must accept the Terms of Use');
                 isValid = false;
@@ -146,7 +138,6 @@ document.addEventListener('DOMContentLoaded', function() {
         return isValid;
     }
 
-    // Form submission handlers
     if (signinForm) {
         signinForm.addEventListener('submit', function(e) {
             if (!validateForm(this)) {

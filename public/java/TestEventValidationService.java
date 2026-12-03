@@ -7,7 +7,6 @@ public class TestEventValidationService {
 
     public static void main(String[] args) {
         try {
-            // 1. KONEKCIJA NA BAZU (prilagodi connection string)
             String url = "jdbc:mysql://localhost:3306/university_db";
             String user = "root";
             String password = "password";
@@ -16,11 +15,9 @@ public class TestEventValidationService {
             Connection conn = DriverManager.getConnection(url, user, password);
             System.out.println("✓ Konekcija na bazu uspješna!\n");
 
-            // 2. INICIJALIZACIJA SERVISA
             EventValidationService service = new EventValidationService(conn);
             System.out.println("\n=== INICIJALIZACIJA ZAVRŠENA ===\n");
 
-            // 3. TESTIRANJE OSNOVNIH METODA
             System.out.println("=== TEST 1: DODAVANJE PREDAVANJA ===");
             String rezultatPredavanja = service.addLecture(1, 1, 1, "ponedeljak", "09:00:00", "10:00:00");
             System.out.println("Rezultat: " + rezultatPredavanja);
@@ -62,7 +59,6 @@ public class TestEventValidationService {
                         ", Tip: " + event.typeEnum);
             }
 
-            // 4. TESTIRANJE KONFLIKTNIH SCENARIJA
             System.out.println("\n=== TEST 10: KONFLIKT - ISTA SALA ===");
             String konfliktSala = service.addLecture(1, 1, 2, "ponedeljak", "09:00:00", "10:00:00");
             System.out.println("Rezultat: " + konfliktSala);
@@ -111,7 +107,6 @@ public class TestEventValidationService {
             System.out.println("Kolokvijum 2: " + viseKolokvijuma2);
             System.out.println("Kolokvijum 3: " + viseKolokvijuma3);
 
-            // 5. ZAVRŠETAK
             System.out.println("\n\n=== SVI TESTOVI ZAVRŠENI ===\n");
             conn.close();
 

@@ -5,18 +5,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 
-/**
- * Upisuje napredak generisanja rasporeda u storage/schedule_progress.json
- * da bi admin_panel.php mogao da ga pollinguje dok Java proces radi u pozadini.
- * Pisanje je atomično (tmp + move) i nikad ne baca izuzetak napolje - ako upis
- * ne uspije, generisanje rasporeda mora nastaviti nesmetano.
- */
 public class ScheduleProgress {
 
-    // Isti fallback obrazac kao EnvLoader.load(): proces se pokreće ili iz
-    // public/java (ručno testiranje) ili iz korijena projekta (admin_panel.php
-    // radi chdir prije shell_exec/proc_open), pa se korijen projekta prepoznaje
-    // po istoj provjeri kao ".env".
     private static Path resolveProjectRoot() {
         Path fromJavaDir = Paths.get("../../.env");
         if (Files.exists(fromJavaDir)) {
@@ -43,9 +33,6 @@ public class ScheduleProgress {
         writeJson("schedule_progress.json", sb.toString());
     }
 
-    // Isti oblik napretka (running/done/success/message/error), ali bez
-    // schedule/course brojača - za generisanja koja nemaju međukorake da
-    // prijave (npr. kolokvijumi), samo početak i kraj.
     public static synchronized void writeSimple(String fileName, String message, boolean done, Boolean success,
             String error) {
         StringBuilder sb = new StringBuilder();

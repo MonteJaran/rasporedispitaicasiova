@@ -1,7 +1,4 @@
 document.addEventListener('DOMContentLoaded', function () {
-  // =========================================================
-  // EXISTING LOGIC (Tabs, Profile, Password)
-  // =========================================================
 
   const tabs = document.querySelectorAll('.tabs .tab');
   const tabContents = document.querySelectorAll('.tab-content');
@@ -47,10 +44,6 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 
-  // =========================================================
-  // AVAILABILITY (kalendar)
-  // =========================================================
-
   let availabilityCalendar = null;
   const existingAvailability = window.SERVER_EXISTING_AVAILABILITY || [];
 
@@ -61,13 +54,12 @@ document.addEventListener('DOMContentLoaded', function () {
   const btnSave = document.getElementById('save-availability');
   const outputList = document.getElementById('availability-output');
 
-  const BASE_DATE = '2024-01-08T00:00:00'; // ponedjeljak
+  const BASE_DATE = '2024-01-08T00:00:00';
   const DAY_SHORT = ['Ned', 'Pon', 'Uto', 'Sri', 'Čet', 'Pet', 'Sub'];
   const dayShort = (d) => DAY_SHORT[d] || '';
   const formatTime = (d) => d.toTimeString().slice(0, 5);
 
   const jsDayToDbWeekdayMonFri = (jsDay) => {
-    // JS: 0=Ned,1=Pon,... -> DB: 1=Pon..5=Pet
     if (jsDay >= 1 && jsDay <= 5) return jsDay;
     return null;
   };
@@ -147,7 +139,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const baseDate = new Date(BASE_DATE);
 
     existingAvailability.forEach(slot => {
-      const dayIndex = parseInt(slot.weekday, 10); // 1..5
+      const dayIndex = parseInt(slot.weekday, 10);
       const offset = dayIndex - 1;
       if (offset < 0 || offset > 6) return;
 

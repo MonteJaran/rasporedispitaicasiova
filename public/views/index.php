@@ -1,7 +1,5 @@
 <?php
 session_start();
-// require_once './src/includes/cache_handler.php';
-// aktivirajJavaCheSaProverom(10);
 $professorPanelHref = './authorization.php';
 if (isset($_SESSION['user_id'])) {
     $professorPanelHref = './professor_panel.php';
@@ -24,7 +22,6 @@ if(isset($_SESSION['role'])){
 
 <?php require __DIR__ . '/partials/header.php'; ?>
 
-<!-- HERO SECTION -->
 <section class="hero">
     <img id="hero-logo" src="/img/fit-logo.png" alt="FTN Logo">
     <h1>FIT Sistem</h1>
@@ -36,7 +33,6 @@ if(isset($_SESSION['role'])){
     </div>
 </section>
 
-<!-- FEATURES -->
 <section class="features">
     <div class="feature-card">
         <div class="feature-icon">📅</div>

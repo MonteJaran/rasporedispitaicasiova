@@ -1,5 +1,4 @@
 
-/* Styles extracted from public/views/index.php */
 body {
     margin: 0;
     font-family: Arial, sans-serif;
@@ -7,9 +6,7 @@ body {
     -webkit-font-smoothing: antialiased;
 }
 
-/* HERO SECTION */
 .hero {
-    /* Убрана фиксированная высота 100vh, заменена на адаптивную */
     min-height: 60vh;
     background: linear-gradient(rgba(0, 30, 80, 0.7), rgba(0, 30, 80, 0.8)), url('../../img/banner.jpg') center/cover no-repeat;
     display: flex;
@@ -18,27 +15,24 @@ body {
     justify-content: center;
     text-align: center;
     color: white;
-    padding: 56px 20px; /* добавлены внутренние отступы, чтобы содержимое не вылезало */
+    padding: 56px 20px;
     box-sizing: border-box;
     position: relative;
 }
 
 .hero h1 {
-    /* адаптивный размер заголовка */
     font-size: clamp(28px, 6vw, 58px);
     margin: 0;
     font-weight: 800;
     letter-spacing: 2px;
 }
 
-/* Logo inside hero */
 #hero-logo {
     display: block;
     margin: 0 auto 20px;
-    /* адаптивная ширина: не меньше 100px, не больше 420px */
     width: clamp(100px, 35vw, 420px);
     height: auto;
-    z-index: 2; /* логотип поверх фонового изображения, но в потоке */
+    z-index: 2;
 }
 
 .hero p {
@@ -51,7 +45,7 @@ body {
     margin-top: 26px;
     display: flex;
     gap: 16px;
-    flex-wrap: wrap; /* разрешаем перенос кнопок при узком экране */
+    flex-wrap: wrap;
     justify-content: center;
     z-index: 2;
 }
@@ -68,7 +62,7 @@ body {
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    min-width: 140px; /* предотвращаем слишком узкие кнопки */
+    min-width: 140px;
 }
 
 .btn-blue {
@@ -89,7 +83,6 @@ body {
     background: #dfe7ff;
 }
 
-/* FEATURES */
 .features {
     padding: 80px 20px;
     display: flex;
@@ -130,7 +123,6 @@ body {
     color: #333;
 }
 
-/* FOOTER */
 footer {
     text-align: center;
     padding: 25px;
@@ -139,7 +131,6 @@ footer {
     margin-top: 50px;
 }
 
-/* Responsive tweaks */
 @media (max-width: 480px) {
     .hero {
         padding-top: 40px;

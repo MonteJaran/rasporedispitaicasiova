@@ -1,6 +1,4 @@
-/* Occupancy Grid Styles */
 
-/* Header text needs to be visible on dark background -> use global var(--text) */
 .occupancy-header h2,
 .occupancy-header p,
 .legend-item,
@@ -8,13 +6,12 @@
     color: var(--text); 
 }
 
-/* The table container is explicitly white as per user preference */
 .occupancy-container {
     width: 100%;
     overflow-x: auto;
     margin-top: 20px;
     background: #ffffff; 
-    color: #212529; /* Dark text for inside the white table */
+    color: #212529;
     border-radius: 12px;
     box-shadow: var(--shadow);
     padding: 1px;
@@ -26,7 +23,7 @@
     min-width: 100%;
     font-size: 0.85rem;
     table-layout: fixed;
-    color: #212529; /* Ensure table text is dark */
+    color: #212529;
 }
 
 .occupancy-table th,
@@ -37,11 +34,9 @@
     min-width: 60px;
 }
 
-/* REMOVED :root override to protect global theme */
-
 .occupancy-table thead tr:first-child th {
     background: #e9ecef;
-    color: #212529; /* Dark text on light gray header */
+    color: #212529;
     font-weight: 700;
     text-transform: uppercase;
     font-size: 0.9rem;
@@ -60,7 +55,7 @@
 .occupancy-table .time-col {
     width: 120px;
     background: #e9ecef;
-    color: #212529; /* Dark text on light gray col */
+    color: #212529;
     font-weight: 600;
     position: sticky;
     left: 0;
@@ -85,45 +80,36 @@
     z-index: 5;
 }
 
-/* Faculty Colors */
-
-/* FIT = tirkizna */
 .faculty-fit {
     background-color: #00CED1 !important; 
     color: #000;
 }
 
-/* FEB = crvena */
 .faculty-feb {
     background-color: #FF4444 !important;
     color: #fff;
 }
 
-/* MTS = narandžasta */
 .faculty-mts {
     background-color: #FF8C00 !important;
     color: #fff;
 }
 
-/* PF = plava */
 .faculty-pf {
     background-color: #1E90FF !important;
     color: #fff;
 }
 
-/* FSJ = roza */
 .faculty-fsj {
-    background-color: #FF69B4 !important; /* HotPink */
+    background-color: #FF69B4 !important;
     color: #fff;
 }
 
-/* FVU = zelena */
 .faculty-fvu {
-    background-color: #32CD32 !important; /* LimeGreen */
+    background-color: #32CD32 !important;
     color: #fff;
 }
 
-/* Legend Styles */
 .legend-container {
     display: flex;
     gap: 15px;
@@ -151,7 +137,6 @@
     pointer-events: none;
 }
 
-/* Modal Styling if not covered by base css */
 .occupancy-modal {
     display: none; 
     position: fixed; 
@@ -180,7 +165,6 @@
     color: var(--text, #e5e7eb);
 }
 
-/* Ensure form controls in modal look decent on dark bg */
 .occupancy-modal-content select,
 .occupancy-modal-content input {
     background-color: rgba(255,255,255,0.05);

@@ -92,10 +92,6 @@ public class ColloquiumService {
 
                 List<ProposedColloquium> col1List = new ArrayList<>();
                 List<ProposedColloquium> col2List = new ArrayList<>();
-                // Za razliku od kolokvijuma, final_exam_week nije obavezno polje - ova
-                // funkcija je nova i za postojeće predmete niko je još nije popunio, pa
-                // izostanak (null ili 0) samo znači da se za taj predmet ispit ne
-                // generiše automatski, umjesto da blokira cijelo generisanje.
                 List<ProposedColloquium> examList = new ArrayList<>();
 
                 for (Course c : semCourses) {
@@ -131,8 +127,6 @@ public class ColloquiumService {
                 }
             }
 
-            // Delete and insert must stand or fall together - a failure halfway through
-            // used to leave the old colloquiums deleted and no new ones in their place.
             boolean previousAutoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
@@ -158,9 +152,6 @@ public class ColloquiumService {
 
     private void processSemester(List<ProposedColloquium> col1, List<ProposedColloquium> col2,
             List<ProposedColloquium> exams, int semester) throws Exception {
-        // All three rounds share one occupancy map, so the weekly limits count colloquium 1,
-        // colloquium 2 and the final exam together instead of each round filling a week on
-        // its own (a course's exam could otherwise land in the same week as its colloquium).
         Map<Integer, WeekStatus> schedule = new TreeMap<>();
         placeRound(col1, semester, schedule);
         placeRound(col2, semester, schedule);
@@ -171,19 +162,13 @@ public class ColloquiumService {
             throws Exception {
         if (proposals.isEmpty()) return;
 
-        // Sort proposals by requested week to respect original preferences where possible
         proposals.sort(Comparator.comparingInt(p -> p.week));
 
-        // Remember the requested weeks so a failed attempt can be rolled back
         List<Integer> requested = new ArrayList<>();
         for (ProposedColloquium p : proposals) {
             requested.add(p.week);
         }
 
-        // Each colloquium may be balanced across this many weeks starting from the one
-        // the professor asked for. Without it every colloquium lands in the first week
-        // that still has a free place, which fills the early weeks up to the limit and
-        // leaves the later ones empty.
         int spread = balancedSpread(proposals, semester);
 
         Map<Integer, WeekStatus> attempt = copyOf(schedule);
@@ -191,8 +176,6 @@ public class ColloquiumService {
             fillWeeks(proposals, semester, attempt, spread);
             validateSpan(proposals, semester);
         } catch (Exception balancingFailed) {
-            // Spreading can push a lower semester over its 3 week limit. Pack the weeks
-            // tightly instead of refusing a round that could still be scheduled.
             for (int i = 0; i < proposals.size(); i++) {
                 proposals.get(i).week = requested.get(i);
             }
@@ -215,7 +198,6 @@ public class ColloquiumService {
             int limit = requested + spread - 1;
             Integer chosen = leastLoadedWeek(p, requested, limit, schedule, capacity, majorRules);
 
-            // Look further ahead only when the balanced window has no legal slot left
             while (chosen == null) {
                 if (limit > requested + 15) {
                     throw new Exception("Nemoguće rasporediti kolokvijume za semestar " + semester +
@@ -230,8 +212,6 @@ public class ColloquiumService {
         }
     }
 
-    // Fewest weeks this round can occupy without breaking a rule - spreading the load
-    // over exactly that many weeks keeps the peak per week as low as possible.
     private int balancedSpread(List<ProposedColloquium> proposals, int semester) {
         int needed = (int) Math.ceil(proposals.size() / (double) weeklyCapacity(semester));
         if (usesMajorRules(semester)) {
@@ -248,9 +228,6 @@ public class ColloquiumService {
         return copy;
     }
 
-    // Returns the emptiest week in [fromWeek, toWeek] that accepts this colloquium.
-    // Ties go to the earliest week, so a proposal only moves past its requested week
-    // when a later one is genuinely less loaded.
     private Integer leastLoadedWeek(ProposedColloquium p, int fromWeek, int toWeek,
             Map<Integer, WeekStatus> schedule, int capacity, boolean majorRules) {
         Integer best = null;
@@ -270,19 +247,14 @@ public class ColloquiumService {
     private boolean fits(ProposedColloquium p, WeekStatus status, int capacity, boolean majorRules) {
         if (status == null) return true;
 
-        // 1. Max colloquiums per week
         if (status.count >= capacity) return false;
 
-        // 2. One course never holds both colloquiums in the same week - they reuse the
-        // same exercise slot, so they would end up on the very same date and time.
         if (status.courseIds.contains(p.course.id)) return false;
 
         if (!majorRules) return true;
 
-        // 3. Common courses MUST be in different weeks
         if (p.course.major == null) return !status.hasCommon;
 
-        // 4. Two courses of the same major CANNOT be in the same week
         if (SE_MAJOR.equals(p.course.major)) return !status.hasSE;
         if (ICT_MAJOR.equals(p.course.major)) return !status.hasICT;
         return true;
@@ -297,8 +269,6 @@ public class ColloquiumService {
         else if (ICT_MAJOR.equals(p.course.major)) status.hasICT = true;
     }
 
-    // A week holds at most one course per major, so a round can never be shorter
-    // than the biggest single major group.
     private int maxMajorCount(List<ProposedColloquium> proposals) {
         int common = 0, se = 0, ict = 0;
         for (ProposedColloquium p : proposals) {
@@ -326,7 +296,6 @@ public class ColloquiumService {
         return usesMajorRules(semester) ? 3 : 2;
     }
 
-    // Special rules apply to 4th, 5th and 6th semester, where courses split by major
     private boolean usesMajorRules(int semester) {
         return semester == 4 || semester == 5 || semester == 6;
     }
@@ -444,9 +413,6 @@ public class ColloquiumService {
     }
 
     private void deleteOldColloquiums(Connection conn) throws SQLException {
-        // Only wipe what a previous run of this generator produced. Colloquiums/exams
-        // entered by hand (or the seeded 'Redovni'/'Popravni ispitni rok' demo rows)
-        // carry no 'generated' note and must survive.
         String sql = "DELETE FROM academic_event " +
                 "WHERE type_enum IN ('COLLOQUIUM', 'COLLOQUIUM_1', 'COLLOQUIUM_2', 'EXAM') " +
                 "AND notes = 'generated'";
@@ -469,8 +435,6 @@ public class ColloquiumService {
                 ps.setString(2, p.type);
                 ps.setTimestamp(3, Timestamp.valueOf(startDt));
                 ps.setTimestamp(4, Timestamp.valueOf(endDt));
-                // Vježbe bez sale (online) imaju room_id NULL - getInt() bi to tiho
-                // pretvorio u 0, sto krsi FK ka room, pa se ovdje eksplicitno salje NULL.
                 if (p.template.roomId == null) {
                     ps.setNull(5, java.sql.Types.BIGINT);
                 } else {
@@ -479,16 +443,8 @@ public class ColloquiumService {
                 ps.setBoolean(6, p.template.isOnline);
                 ps.setLong(7, p.template.professorId);
                 ps.setInt(8, p.template.scheduleId);
-                // Prompt rule: "ne smijes mijenjati... raspored predavanja".
-                // But this is inserting NEW colloquiums.
-                // Prompt: "Ako vrijednost 0 -> taj kolokvijum se ne odrzava" (Handled by >0 check)
 
-                // Are we locking these? The prompt implies they are generated ON TOP OF locked schedule.
-                // It doesn't strictly say if colloquiums are locked. Usually they are visible.
-                ps.setBoolean(9, true); // Let's lock them to avoid accidental manual move that breaks the logic, or false?
-                // Actually, if we lock them, admins can't move them. Usually they need to be adjustable.
-                // BUT "Kolokvijumi se ne raspoređuju slobodno... u istom terminu kao vježbe".
-                // If the user wants specific rules, maybe locking is correct. I'll stick to true as per prev logic.
+                ps.setBoolean(9, true);
 
                 ps.setString(10, "generated");
                 ps.setString(11, p.template.day);

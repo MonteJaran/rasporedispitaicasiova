@@ -14,10 +14,8 @@ public class EnvLoader {
 
     public static EnvLoader load() throws IOException {
         EnvLoader loader = new EnvLoader();
-        // Traži .env u root direktorijumu projekta (dva nivoa iznad public/java)
         Path envPath = Paths.get("../../.env");
         if (!Files.exists(envPath)) {
-            // Pokušaj i sa trenutnim direktorijumom kao fallback
             envPath = Paths.get(".env");
             if (!Files.exists(envPath)) {
                 throw new IOException(".env file not found at " + envPath.toAbsolutePath());

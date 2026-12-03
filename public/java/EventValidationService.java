@@ -16,27 +16,13 @@ public class EventValidationService {
     private LocalDate summerStart;
     private int activeAcademicYearId;
 
-    // Keš popunjen jednim upitom po tabeli u preloadStaticLookups() umjesto
-    // ponovljenih pojedinačnih SELECT-ova po predmetu/času - vidi taj metod.
     private Map<String, List<Integer>> courseProfessorsByCourseAndRole;
-    private Map<Integer, List<int[]>> availabilityByProfessor; // profesor -> [courseId ili -1, weekday]
+    private Map<Integer, List<int[]>> availabilityByProfessor;
     private boolean staticLookupsLoaded = false;
 
-    // Prati se samo radi ScheduleProgress izvještaja (koji je od 6 rasporeda i
-    // koji predmet po redu se trenutno obrađuje) - ne utiče na logiku raspoređivanja.
     private int currentScheduleIndex = 0;
     private int currentCourseCounter = 0;
 
-    // academicEvents (učitan u konstruktoru) sadrži SVE istorijske termine iz
-    // baze, bez WHERE-a - to su hiljade redova koji rastu sa svakim generisanjem.
-    // hasConflictInSchedule/getSemesterHoursOnDay/isAlreadyScheduledInSchedule
-    // filtriraju po scheduleId, pa im istorijski termini iz DRUGIH rasporeda
-    // nikad nisu relevantni - skeniranje cijele mape na svaki poziv (a poziva se
-    // hiljadama puta po generisanju) je bio glavni uzrok usporavanja koje raste
-    // sa svakim novim generisanim rasporedom. Ovaj indeks drži SAMO termine
-    // dodane TOKOM tekućeg pokretanja (populiše ga addEventToCache), grupisane
-    // po scheduleId, tako da ta tri metoda skeniraju desetine/stotine umjesto
-    // desetina hiljada termina.
     private Map<Integer, List<AcademicEvent>> eventsByScheduleIdThisRun = new HashMap<>();
 
     public EventValidationService(Connection connection) {
@@ -52,13 +38,6 @@ public class EventValidationService {
         loadDataFromDatabase();
     }
 
-    /**
-     * Učitava course_professor i professor_availability JEDNIM upitom po tabeli
-     * (umjesto po-predmet/po-profesor upita koji se ponavljaju identično za
-     * svih 6 generisanih rasporeda). Poziva se jednom na početku
-     * generateSixSchedulesWithDifferentPriorities(); bezopasno je pozvati je
-     * više puta (drugi poziv je no-op).
-     */
     private void preloadStaticLookups() throws SQLException {
         if (staticLookupsLoaded) {
             return;
@@ -94,8 +73,6 @@ public class EventValidationService {
                 + " course/role grupa, " + availabilityByProfessor.size() + " profesora sa dostupnošću");
     }
 
-    //region DataLoading
-
     private void loadDataFromDatabase() {
         try {
             loadAcademicYear();
@@ -107,8 +84,7 @@ public class EventValidationService {
         } catch (SQLException e) {
             System.err.println("Error loading data: " + e.getMessage());
         }
-        // Odvojeno od gornjeg try/catch - zauzetost sala je opcioni/noviji podatak i ne
-        // treba da prekine učitavanje ostatka ako tabela iz nekog razloga ne postoji.
+
         loadRoomOccupancy();
     }
 
@@ -128,22 +104,8 @@ public class EventValidationService {
         }
     }
 
-    // Fakultet za koji ova instanca generiše raspored - njegova sopstvena zauzetost
-    // ne treba da blokira njegov sopstveni algoritam (vidi napomenu u loadRoomOccupancy).
     private static final String OWN_FACULTY_CODE = "FIT";
 
-    /**
-     * Učitava ručno unesenu zauzetost sala (Zauzetost sala - druge fakultete i sl.)
-     * za AKTIVNU akademsku godinu, da bi algoritam za generisanje rasporeda
-     * izbjegavao sale koje su već zauzete od strane DRUGIH fakulteta. Redovi gdje
-     * je faculty_code = OWN_FACULTY_CODE se namjerno preskaču - to je FIT-ova
-     * sopstvena (najčešće automatski generisana) zauzetost, pa ne treba da blokira
-     * FIT-ov sopstveni algoritam da koristi svoje sale (inače bi npr. cio radni dan
-     * u skoro svim salama ispao "zauzet" i ne bi ostalo ništa za raspoređivanje).
-     * Namjerno odvojen try/catch: ako tabela ne postoji (starija instanca prije nego
-     * je ova funkcionalnost dodata) ili nema aktivne akademske godine, samo se
-     * nastavlja bez te provjere.
-     */
     private void loadRoomOccupancy() {
         if (activeAcademicYearId <= 0) {
             return;
@@ -172,10 +134,6 @@ public class EventValidationService {
         }
     }
 
-    /**
-     * Da li je sala u datom terminu zauzeta preko ručno unešene "Zauzetosti sala"
-     * (npr. drugi fakultet je već rezervisao tu salu za taj termin).
-     */
     private boolean isRoomOccupiedExternally(int roomId, String day, LocalTime start, LocalTime end) {
         for (RoomOccupancySlot slot : roomOccupancy) {
             if (slot.roomId != roomId) continue;
@@ -216,16 +174,14 @@ public class EventValidationService {
                 int parGroups = rs.getInt("parallel_groups");
                 course.parallelGroups = parGroups > 0 ? parGroups : 1;
 
-                // Load colloquium weeks
                 int col1 = rs.getInt("colloquium_1_week");
                 if (!rs.wasNull() && col1 > 0) {
                     course.colloquium1Week = col1;
                 } else {
-                    course.colloquium1Week = 4;  // Auto-set to week 5
+                    course.colloquium1Week = 4;
                     System.out.println("ℹ️  " + course.name + " - auto-configured to week 5");
                 }
 
-                
                 int col2 = rs.getInt("colloquium_2_week");
                 if (!rs.wasNull()) course.colloquium2Week = col2;
                 else System.out.println("This course does not have set colloquium week 2!");
@@ -233,7 +189,7 @@ public class EventValidationService {
                 if (!rs.wasNull() && col2 > 0) {
                     course.colloquium2Week = col2;
                 } else {
-                    course.colloquium2Week = 7;  // Auto-set to week 5
+                    course.colloquium2Week = 7;
                     System.out.println("ℹ️  " + course.name + " - auto-configured to week 5");
                 }
 
@@ -278,7 +234,7 @@ public class EventValidationService {
             System.out.println("Loaded professors: " + count);
         }
     }
-    
+
     private void loadAcademicEvents() throws SQLException {
         String query = "SELECT id, course_id, created_by_professor, type_enum, starts_at, ends_at, " +
                 "room_id, notes, is_published, locked_by_admin, schedule_id, day FROM academic_event";
@@ -335,8 +291,6 @@ public class EventValidationService {
         }
     }
 
-    //endregion
-    
     public static void main(String[] args) {
         Connection conn = null;
         try {
@@ -349,9 +303,9 @@ public class EventValidationService {
 
             Class.forName("org.postgresql.Driver");
             conn = DriverManager.getConnection("jdbc:postgresql://" + host + ":" + port + "/" + name + "", user, pass);
-            
+
             EventValidationService service = new EventValidationService(conn);
-            
+
             if (args.length == 0) {
                 System.out.println("Usage:");
                 System.out.println("  java EventValidationService generateSchedule");
@@ -359,13 +313,13 @@ public class EventValidationService {
                 System.out.println("  java EventValidationService generateExams summer");
                 return;
             }
-            
+
             String command = args[0];
-            
+
             if (command.equalsIgnoreCase("generateSchedule")) {
                 String result = service.generateCompleteSchedule();
                 System.out.println(result);
-            } 
+            }
             else if (command.equalsIgnoreCase("generateExams")) {
                 if (args.length < 2) {
                     System.out.println("Usage: java EventValidationService generateExams [winter|summer]");
@@ -380,7 +334,7 @@ public class EventValidationService {
             else {
                 System.out.println("Unknown command: " + command);
             }
-            
+
         } catch (Exception e) {
             System.err.println("Error: " + e.getMessage());
             e.printStackTrace();
@@ -390,11 +344,6 @@ public class EventValidationService {
             }
         }
     }
-
-
-    //region Helper Functions
-
-
 
     private void saveToAcademicEvent(int scheduleId, int courseId, int professorId, String day,
             LocalDateTime startsAt, LocalDateTime endsAt, int roomId, String typeEnum) throws SQLException {
@@ -409,7 +358,7 @@ public class EventValidationService {
             pstmt.setString(3, typeEnum);
             pstmt.setTimestamp(4, Timestamp.valueOf(startsAt));
             pstmt.setTimestamp(5, Timestamp.valueOf(endsAt));
-            // roomId <= 0 je "sentinel" za "nije potrebna sala" (npr. onlajn predmet)
+
             if (roomId > 0) {
                 pstmt.setInt(6, roomId);
             } else {
@@ -427,22 +376,12 @@ public class EventValidationService {
             }
         }
 
-        // Predmet može imati više od jednog predavača/asistenta (npr. 2-3 profesora
-        // na istom predmetu) - poveži SVE njih sa generisanim terminom preko
-        // event_professor, ne samo onog čija je dostupnost korišćena za pronalazak
-        // termina, inače ostali "nestanu" iz svog "Moj raspored" prikaza.
         if (eventId > 0) {
             boolean isAssistantRole = "EXERCISE".equals(typeEnum) || "LAB".equals(typeEnum);
             linkAllCourseProfessorsToEvent(eventId, courseId, professorId, isAssistantRole);
         }
     }
 
-    /**
-     * Poveže sve profesore/asistente dodijeljene predmetu (course_professor) sa
-     * generisanim terminom preko event_professor, tako da svi vide termin u
-     * svom rasporedu (ne samo profesor čija je dostupnost korišćena za
-     * pronalazak termina).
-     */
     private void linkAllCourseProfessorsToEvent(int eventId, int courseId, int primaryProfessorId,
             boolean isAssistantRole) throws SQLException {
         List<Integer> cached = courseProfessorsByCourseAndRole.get(courseId + "_" + isAssistantRole);
@@ -507,13 +446,11 @@ public class EventValidationService {
     private boolean hasConflictInSchedule(String day, LocalDate date, int roomId, int professorId,
                                         LocalTime startTime, LocalTime endTime, int scheduleId) {
         for (AcademicEvent event : academicEvents.values()) {
-            // CRITICAL FIX: Skip events that are NOT in the current schedule being generated
-            // If scheduleId is -1 (new schedule), skip ALL existing scheduled events
-            // If scheduleId > 0, only check conflicts within the SAME schedule
+
             if (scheduleId == -1 && event.scheduleId > 0) {
-                continue; // Skip all events from existing schedules when generating new schedule
+                continue;
             } else if (scheduleId > 0 && event.scheduleId != scheduleId) {
-                continue; // Only check conflicts within same schedule
+                continue;
             }
 
             boolean dayMatch = (day != null && event.day != null && event.day.equals(day));
@@ -535,9 +472,6 @@ public class EventValidationService {
         }
         return false;
     }
-
-
-
 
     private String addTeachingTerm(int courseId, int roomId, int professorId, String day,
             String startTimeStr, String endTimeStr, String typeEnum, String requiredRoomType) {
@@ -568,7 +502,6 @@ public class EventValidationService {
                 return "ERROR: Room capacity is invalid";
             }
 
-            // Proveravamo samo da li je sala aktivna
             if (!room.isActive) {
                 return "ERROR: Room is not active";
             }
@@ -908,11 +841,6 @@ public class EventValidationService {
         return info.toString();
     }
 
-    //endregion
-    
-
-    //region Automatic Schedule Generation
-
     public String generateCompleteSchedule() {
         try {
             System.out.println("=== STARTING AUTOMATIC COMPLETE SCHEDULE GENERATION ===\n");
@@ -921,8 +849,7 @@ public class EventValidationService {
             int scheduleId = generateNewScheduleId();
             System.out.println("Generated schedule_id: " + scheduleId + "\n");
 
-            // Clear the cache before generation (fresh schedule generation)
-            academicEvents = new HashMap<>(); // Start with empty cache for new schedule
+            academicEvents = new HashMap<>();
 
             Map<Integer, Double> professorFlexibility = analyzeProfessorFlexibility();
             List<CoursePriority> priorities = determinePriorities(professorFlexibility);
@@ -977,11 +904,10 @@ public class EventValidationService {
 
             System.out.println(summary);
 
-            // Reload all events after generation
             loadAcademicEvents();
 
             if (successfulCourses > 0) {
-                // Unlock all old schedules
+
                 String unlockAll = "UPDATE academic_event SET locked_by_admin = FALSE WHERE locked_by_admin = TRUE";
                 try (PreparedStatement pstmt = conn.prepareStatement(unlockAll)) {
                     int unlocked = pstmt.executeUpdate();
@@ -990,7 +916,6 @@ public class EventValidationService {
                     System.err.println("Warning: Could not unlock old schedules: " + e.getMessage());
                 }
 
-                // Lock only the new schedule
                 String lockUpdate = "UPDATE academic_event SET locked_by_admin = TRUE WHERE schedule_id = ?";
                 try (PreparedStatement pstmt = conn.prepareStatement(lockUpdate)) {
                     pstmt.setInt(1, scheduleId);
@@ -1014,11 +939,8 @@ public class EventValidationService {
         }
     }
 
-    
-    
-    
     private int generateNewScheduleId() throws SQLException {
-        // Prvo generišemo novi ID
+
         String queryMaxId = "SELECT COALESCE(MAX(id), 0) + 1 as novi_id FROM schedule";
         int newId = 1;
 
@@ -1028,7 +950,6 @@ public class EventValidationService {
             }
         }
 
-        // Kreiramo zapis u schedule tabeli
         String insertSchedule = "INSERT INTO schedule (id, name) VALUES (?, ?)";
         try (PreparedStatement pstmt = conn.prepareStatement(insertSchedule)) {
             pstmt.setInt(1, newId);
@@ -1041,15 +962,6 @@ public class EventValidationService {
         return newId;
     }
 
-    /**
-     * Generiše raspored za jedan predmet poštujući pravila:
-     * - Ukupno P+V+L mora biti 4-6 sati
-     * - 4 sata: preferira dijeljenje na 2 dana (P dan1, V+L dan2), ali može i u 1
-     * bloku
-     * - 5-6 sati: MORA podijeljeno na 2 dana (P dan1, V+L dan2)
-     * - Maximum 4 sata u jednom bloku
-     * - Predmet se pojavljuje max 2 puta sedmično
-     */
     private String generateCourseSchedule(int courseId, int scheduleId) {
         try {
             Course course = courses.get(courseId);
@@ -1061,22 +973,19 @@ public class EventValidationService {
                 return "WARNING: Course total hours should be 4-6, got " + totalHours + ". Skipping.";
             }
 
-            // Pronađi profesora za predavanja
             int lectureProfessorId = findLectureProfessor(courseId);
             if (lectureProfessorId == 0) {
                 return "ERROR: No professor assigned for lectures";
             }
 
-            // Pronađi asistenta za vježbe/lab (ili koristi profesora)
             int exerciseProfessorId = findExerciseProfessor(courseId);
             if (exerciseProfessorId == 0) {
                 exerciseProfessorId = lectureProfessorId;
             }
 
-            // Pronađi dostupne dane za profesora
             List<String> availableDays = getPreferredDays(lectureProfessorId);
             if (availableDays.size() < 2) {
-                // Dodaj defaultne dane ako profesor nema dovoljno preferenci
+
                 List<String> defaultDays = Arrays.asList("ponedeljak", "utorak", "srijeda", "cetvrtak", "petak");
                 for (String d : defaultDays) {
                     if (!availableDays.contains(d))
@@ -1084,7 +993,6 @@ public class EventValidationService {
                 }
             }
 
-            // Pronađi odgovarajuće sale
             List<Room> lectureRooms = getSuitableRooms(false, 30);
             List<Room> labRooms = getSuitableRooms(true, 20);
 
@@ -1092,19 +1000,16 @@ public class EventValidationService {
                 return "ERROR: No suitable rooms for lectures (need capacity >= 30)";
             }
 
-            // Ako ima lab sate ali nema kompjuterskih sala, koristi obične
             if (course.labsPerWeek > 0 && labRooms.isEmpty()) {
                 labRooms = lectureRooms;
             }
 
             int addedTerms = 0;
 
-            // Preferira dijeljenje na 2 dana (uvijek za 5-6 sati, preferirano za 4)
             addedTerms = scheduleAsTwoDays(scheduleId, course,
                     lectureProfessorId, exerciseProfessorId,
                     availableDays, lectureRooms, labRooms);
 
-            // Ako nije uspjelo i ima tačno 4 sata, pokušaj kao jedan blok
             if (addedTerms == 0 && totalHours == 4) {
                 addedTerms = scheduleAsOneBlock(scheduleId, course, lectureProfessorId,
                         availableDays, lectureRooms);
@@ -1122,11 +1027,6 @@ public class EventValidationService {
         }
     }
 
-
-    
-    /**
-     * Raspoređuje predmet na 2 dana: Predavanja dan1, Vježbe+Lab dan2
-     */
     private int scheduleAsTwoDays(int scheduleId, Course course,
             int lectureProfId, int exerciseProfId,
             List<String> days, List<Room> lectureRooms, List<Room> labRooms) throws SQLException {
@@ -1138,7 +1038,6 @@ public class EventValidationService {
         LocalTime lectureStart = null;
         LocalTime exerciseStart = null;
 
-        // Dan 1: Pronađi slobodan blok za predavanja
         for (String day : days) {
             for (Room room : lectureRooms) {
                 for (int hour = 8; hour <= 17 - course.lecturesPerWeek; hour++) {
@@ -1162,13 +1061,12 @@ public class EventValidationService {
         if (lectureDay == null)
             return 0;
 
-        // Dan 2: Pronađi slobodan blok za Vježbe + Lab (mora biti drugi dan)
         int exerciseHours = course.exercisesPerWeek + course.labsPerWeek;
         List<Room> exerciseRoomList = course.labsPerWeek > 0 ? labRooms : lectureRooms;
 
         for (String day : days) {
             if (day.equals(lectureDay))
-                continue; // Mora biti drugi dan
+                continue;
 
             for (Room room : exerciseRoomList) {
                 for (int hour = 8; hour <= 17 - exerciseHours; hour++) {
@@ -1192,7 +1090,6 @@ public class EventValidationService {
         if (exerciseDay == null)
             return 0;
 
-        // Sačuvaj termine za predavanja (svaki sat posebno)
         LocalTime currentTime = lectureStart;
         for (int i = 0; i < course.lecturesPerWeek; i++) {
             LocalDateTime startsAt = convertDayToDate(lectureDay, currentTime);
@@ -1204,7 +1101,6 @@ public class EventValidationService {
             currentTime = currentTime.plusHours(1);
         }
 
-        // Sačuvaj termine za vježbe
         currentTime = exerciseStart;
         for (int i = 0; i < course.exercisesPerWeek; i++) {
             LocalDateTime startsAt = convertDayToDate(exerciseDay, currentTime);
@@ -1216,7 +1112,6 @@ public class EventValidationService {
             currentTime = currentTime.plusHours(1);
         }
 
-        // Sačuvaj termine za lab
         for (int i = 0; i < course.labsPerWeek; i++) {
             LocalDateTime startsAt = convertDayToDate(exerciseDay, currentTime);
             LocalDateTime endsAt = startsAt.plusHours(1);
@@ -1232,13 +1127,9 @@ public class EventValidationService {
                 ", " + (course.exercisesPerWeek + course.labsPerWeek) + "(V+L) on " +
                 exerciseDay + " @ " + exerciseStart);
 
-        return 2; // Uspješno na 2 dana
+        return 2;
     }
 
-    /**
-     * Raspoređuje predmet kao jedan blok (samo za 4 sata ako 2-dnevni raspored nije
-     * uspio)
-     */
     private int scheduleAsOneBlock(int scheduleId, Course course, int professorId,
             List<String> days, List<Room> rooms) throws SQLException {
 
@@ -1251,10 +1142,9 @@ public class EventValidationService {
                     LocalTime endTime = startTime.plusHours(totalHours);
 
                     if (!hasConflictForBlock(day, room.idRoom, professorId, startTime, endTime)) {
-                        // Kreiraj termine za svaki sat pojedinačno
+
                         LocalTime currentTime = startTime;
 
-                        // Predavanja
                         for (int i = 0; i < course.lecturesPerWeek; i++) {
                             LocalDateTime startsAt = convertDayToDate(day, currentTime);
                             LocalDateTime endsAt = startsAt.plusHours(1);
@@ -1265,7 +1155,6 @@ public class EventValidationService {
                             currentTime = currentTime.plusHours(1);
                         }
 
-                        // Vježbe
                         for (int i = 0; i < course.exercisesPerWeek; i++) {
                             LocalDateTime startsAt = convertDayToDate(day, currentTime);
                             LocalDateTime endsAt = startsAt.plusHours(1);
@@ -1276,7 +1165,6 @@ public class EventValidationService {
                             currentTime = currentTime.plusHours(1);
                         }
 
-                        // Lab
                         for (int i = 0; i < course.labsPerWeek; i++) {
                             LocalDateTime startsAt = convertDayToDate(day, currentTime);
                             LocalDateTime endsAt = startsAt.plusHours(1);
@@ -1289,7 +1177,7 @@ public class EventValidationService {
 
                         System.out.println("  -> Scheduled: " + course.name + " - " +
                                 totalHours + " hours in 1 block on " + day + " @ " + startTime);
-                        return 1; // Uspješno kao 1 blok
+                        return 1;
                     }
                 }
             }
@@ -1297,12 +1185,9 @@ public class EventValidationService {
         return 0;
     }
 
-    /**
-     * Provjerava konflikt za cijeli blok termina (od start do end)
-     */
     private boolean hasConflictForBlock(String day, int roomId, int professorId,
             LocalTime startTime, LocalTime endTime) {
-        // Provjeri svaki sat u bloku
+
         LocalTime current = startTime;
         while (current.isBefore(endTime)) {
             if (hasConflict(day, null, roomId, professorId, current, current.plusHours(1))) {
@@ -1313,9 +1198,6 @@ public class EventValidationService {
         return false;
     }
 
-    /**
-     * Helper za dodavanje eventa u memorijski keš
-     */
     private void addEventToCache(int courseId, int roomId, int profId,
             String day, LocalTime start, LocalTime end, String type, int scheduleId) {
         AcademicEvent newEvent = new AcademicEvent();
@@ -1332,15 +1214,12 @@ public class EventValidationService {
         eventsByScheduleIdThisRun.computeIfAbsent(scheduleId, k -> new ArrayList<>()).add(newEvent);
     }
 
-    /**
-     * Vraća listu preferiranih dana za profesora
-     */
     private List<String> getPreferredDays(int professorId) {
         List<String> days = new ArrayList<>();
         List<int[]> rows = availabilityByProfessor.get(professorId);
         if (rows != null) {
             for (int[] row : rows) {
-                // weekday je u bazi int 1..5 (professor_api.php save_availability), ne ime dana
+
                 String dayName = weekdayIntToName(row[1]);
                 if (dayName != null && !days.contains(dayName))
                     days.add(dayName);
@@ -1349,12 +1228,6 @@ public class EventValidationService {
         return days;
     }
 
-    /**
-     * Kao getPreferredDays(), ali ako profesor ima termine raspoloživosti koje je
-     * eksplicitno vezao za OVAJ predmet (professor_availability.course_id), vraća
-     * SAMO te dane (profesor je tražio da baš taj predmet ide baš tim danima).
-     * Ako nema takvih termina, ponaša se identično kao getPreferredDays().
-     */
     private List<String> getPreferredDaysForCourse(int professorId, int courseId) {
         List<String> days = new ArrayList<>();
         List<int[]> rows = availabilityByProfessor.get(professorId);
@@ -1373,10 +1246,6 @@ public class EventValidationService {
         return getPreferredDays(professorId);
     }
 
-    /**
-     * Mapira weekday int (1=ponedeljak ... 5=petak) iz professor_availability
-     * na ime dana koje ostatak koda (parseDayOfWeek i dr.) očekuje.
-     */
     private String weekdayIntToName(int weekday) {
         switch (weekday) {
             case 1: return "ponedeljak";
@@ -1388,9 +1257,6 @@ public class EventValidationService {
         }
     }
 
-    /**
-     * Vraća listu odgovarajućih sala
-     */
     private List<Room> getSuitableRooms(boolean needsComputerLab, int minCapacity) {
         List<Room> result = new ArrayList<>();
         for (Room room : rooms.values()) {
@@ -1403,17 +1269,27 @@ public class EventValidationService {
         return result;
     }
 
-    /**
-     * Pronalazi profesora za predavanja
-     */
+    private List<Room> orderRoomsByLoad(int scheduleId, List<Room> candidates) {
+        if (candidates.size() < 2) {
+            return candidates;
+        }
+        Map<Integer, Long> minutesByRoom = new HashMap<>();
+        for (AcademicEvent event : eventsByScheduleIdThisRun.getOrDefault(scheduleId, Collections.emptyList())) {
+            if (event.idRoom <= 0 || event.startTime == null || event.endTime == null) continue;
+            minutesByRoom.merge(event.idRoom, Duration.between(event.startTime, event.endTime).toMinutes(), Long::sum);
+        }
+        List<Room> ordered = new ArrayList<>(candidates);
+        ordered.sort(Comparator
+                .comparingLong((Room r) -> minutesByRoom.getOrDefault(r.idRoom, 0L))
+                .thenComparingInt(r -> r.idRoom));
+        return ordered;
+    }
+
     private int findLectureProfessor(int courseId) throws SQLException {
         List<Integer> profs = courseProfessorsByCourseAndRole.get(courseId + "_false");
         return (profs != null && !profs.isEmpty()) ? profs.get(0) : 0;
     }
 
-    /**
-     * Pronalazi asistenta za vježbe
-     */
     private int findExerciseProfessor(int courseId) throws SQLException {
         List<Integer> profs = courseProfessorsByCourseAndRole.get(courseId + "_true");
         return (profs != null && !profs.isEmpty()) ? profs.get(0) : 0;
@@ -1426,9 +1302,7 @@ public class EventValidationService {
             double score = 1.0;
 
             try {
-                // String queryPref = "SELECT COUNT(DISTINCT day) as broj_dana FROM
-                // professor_availability " +
-                // "WHERE id = ?"; greska: nije day vec weekday
+
                 String queryPref = "SELECT COUNT(DISTINCT weekday) as broj_dana FROM professor_availability " +
                         "WHERE id = ?";
                 try (PreparedStatement ps = conn.prepareStatement(queryPref)) {
@@ -1528,7 +1402,6 @@ public class EventValidationService {
                     cp.priority += 0.5;
                 }
 
-                // Dodaj samo predmete koji imaju bar jednog profesora ili asistenta
                 if (cp.primaryProfessor != null || cp.secondaryProfessor != null) {
                     priorities.add(cp);
                 }
@@ -1546,9 +1419,6 @@ public class EventValidationService {
         return generateLectureSchedule(courseId, null);
     }
 
-    /**
-     * Checks if a course is online (reads is_online boolean from course table)
-     */
     private boolean isOnlineClass(Course course) {
         if (course == null)
             return false;
@@ -1586,8 +1456,6 @@ public class EventValidationService {
             List<String> preferredDays = new ArrayList<>();
             Map<String, String> preferredTimes = new HashMap<>();
 
-            // String queryPref = "SELECT day, starts_at FROM professor_availability WHERE
-            // id = ?";
             String queryPref = "SELECT weekday, start_time FROM professor_availability WHERE id = ?";
             try (PreparedStatement ps = conn.prepareStatement(queryPref)) {
                 ps.setInt(1, professorId);
@@ -1607,7 +1475,7 @@ public class EventValidationService {
 
             List<Room> suitableRooms = new ArrayList<>();
             for (Room room : rooms.values()) {
-                // Proveravamo da li je sala aktivna i da li ima dovoljno kapaciteta
+
                 if (room.isActive && room.capacity >= 30) {
                     suitableRooms.add(room);
                 }
@@ -1666,7 +1534,6 @@ public class EventValidationService {
 
             int scheduleId = (scheduleIdParam != null) ? scheduleIdParam : generateNewScheduleId();
 
-            // Prvo pokušavamo da pronađemo asistenta
             String queryAssistant = "SELECT professor_id FROM course_professor WHERE course_id = ? " +
                     "AND is_assistant = true";
             int professorId = 0;
@@ -1682,7 +1549,6 @@ public class EventValidationService {
                 }
             }
 
-            // Ako nema asistenta, koristimo profesora
             if (!hasAssistant) {
                 String queryProfessor = "SELECT professor_id FROM course_professor WHERE course_id = ? " +
                         "AND is_assistant = false";
@@ -1725,8 +1591,7 @@ public class EventValidationService {
 
             List<Room> suitableRooms = new ArrayList<>();
             for (Room room : rooms.values()) {
-                // Proveravamo da li je sala aktivna (za vežbe mogu i kompjuterske i obične
-                // sale)
+
                 if (room.isActive && room.capacity >= 20) {
                     suitableRooms.add(room);
                 }
@@ -1822,63 +1687,35 @@ public class EventValidationService {
         return result;
     }
 
-    /**
-     * Generates 6 different weekly schedules with different year/semester
-     * priorities
-     * 
-     * Priority Order for each schedule:
-     * Schedule 1: Year 1 → Year 2 → Year 3
-     * Schedule 2: Year 1 → Year 3 → Year 2
-     * Schedule 3: Year 2 → Year 1 → Year 3
-     * Schedule 4: Year 2 → Year 3 → Year 1
-     * Schedule 5: Year 3 → Year 1 → Year 2
-     * Schedule 6: Year 3 → Year 2 → Year 1
-     * 
-     * Within each schedule:
-     * 1. Priority year LAB classes (lab classes have labs_per_week > 0)
-     * 2. Other years LAB classes
-     * 3. Priority year NON-LAB classes (labs_per_week == 0, not online)
-     * 4. Other years NON-LAB classes
-     * 5. Priority year ONLINE classes (course names: "SIZIS" or "IS")
-     * 6. Other years ONLINE classes
-     * 
-     * Each schedule is independent - conflicts checked only within same schedule
-     */
-
-    //region Exams
-
     public ScheduleResult generateExamScheduleForPeriod(int academicYear, int period) {
         try {
-            System.out.println("=== GENERATING EXAM SCHEDULE FOR " + 
+            System.out.println("=== GENERATING EXAM SCHEDULE FOR " +
                 (period == 1 ? "WINTER" : "SUMMER") + " PERIOD ===\n");
-            
-            // Determine which semesters for this period
+
             int[] semesters;
             if (period == 1) {
-                // Winter: 1, 3, 5
+
                 semesters = new int[]{1, 3, 5};
             } else {
-                // Summer: 2, 4, 6
+
                 semesters = new int[]{2, 4, 6};
             }
-            
+
             int totalSuccessful = 0;
             int totalFailed = 0;
             List<FailedCourse> allFailedCourses = new ArrayList<>();
             int mainScheduleId = generateNewScheduleId();
-            
-            // Generate for each semester
+
             for (int sem : semesters) {
                 System.out.println("\n--- Processing Semester " + sem + " ---\n");
-                
+
                 ScheduleResult result = generateColloquiumScheduleForLockedCourses(academicYear, sem);
-                
+
                 totalSuccessful += result.successfulCourses;
                 totalFailed += result.failedCourses;
                 allFailedCourses.addAll(result.failedCoursesList);
             }
-            
-            // Summary
+
             ScheduleResult finalResult = new ScheduleResult();
             finalResult.scheduleId = mainScheduleId;
             finalResult.successfulCourses = totalSuccessful;
@@ -1889,7 +1726,7 @@ public class EventValidationService {
                 "Period schedule completed: %d successful, %d failed across %d semesters",
                 totalSuccessful, totalFailed, semesters.length
             );
-            
+
             System.out.println("\n" + "=".repeat(60));
             System.out.println("PERIOD SCHEDULE GENERATION COMPLETED");
             System.out.println("=".repeat(60));
@@ -1897,9 +1734,9 @@ public class EventValidationService {
             System.out.println("Total successful events: " + totalSuccessful);
             System.out.println("Total failed courses: " + totalFailed);
             System.out.println("=".repeat(60));
-            
+
             return finalResult;
-            
+
         } catch (Exception e) {
             e.printStackTrace();
             ScheduleResult errorResult = new ScheduleResult();
@@ -1911,16 +1748,13 @@ public class EventValidationService {
 
     public ScheduleResult generateColloquiumScheduleForLockedCourses(int academicYear, int semester) {
         ScheduleResult result = new ScheduleResult();
-        
+
         try {
             System.out.println("=== GENERATING COLLOQUIUM AND EXAM SCHEDULE FOR LOCKED COURSES ===\n");
             System.out.println("Academic Year: " + academicYear + " | Semester: " + semester + "\n");
-            
-            // ═══════════════════════════════════════════════════════════════
-            // PHASE 0: Find and validate LOCKED schedule
-            // ═══════════════════════════════════════════════════════════════
+
             System.out.println("PHASE 0: Looking for locked schedule...\n");
-            
+
             Integer lockedScheduleId = findLockedScheduleId();
             if (lockedScheduleId == 0) {
                 result.success = false;
@@ -1929,7 +1763,6 @@ public class EventValidationService {
                 return result;
             }
 
-            
             if (lockedScheduleId == null) {
                 result.success = false;
                 result.message = "ERROR: No locked schedule found!\n\n" +
@@ -1942,63 +1775,54 @@ public class EventValidationService {
                 System.out.println(result.message);
                 return result;
             }
-            
+
             System.out.println("✓ Found locked schedule ID: " + lockedScheduleId + "\n");
-            
-            // Load all events from locked schedule
+
             List<AcademicEvent> lockedEvents = getEventsByScheduleId(lockedScheduleId);
             System.out.println("✓ Loaded " + lockedEvents.size() + " events from locked schedule\n");
-            
-            // Filter courses by semester that have events in locked schedule
+
             List<Course> semesterCourses = new ArrayList<>();
             for (Course course : courses.values()) {
                 if (course.semester != semester) continue;
-                
-                // Check if course has exercise events in locked schedule
+
                 boolean hasExercises = false;
                 for (AcademicEvent event : lockedEvents) {
 
-                    // EXPERIMENTAL
                     if("LAB".equals(event.typeEnum)) event.typeEnum = "EXERCISE";
-                    // FIX
-                    
+
                     if (event.idCourse == course.idCourse && "EXERCISE".equals(event.typeEnum)) {
                         hasExercises = true;
                         break;
                     }
                 }
-                
+
                 if (hasExercises) {
                     semesterCourses.add(course);
                     System.out.println("  ✓ " + course.name + ": Has exercise schedule");
                 }
             }
-            
+
             System.out.println();
-            
+
             if (semesterCourses.isEmpty()) {
                 result.success = false;
                 result.message = "ERROR: No courses with exercise schedules found in locked schedule for semester " + semester;
                 System.out.println(result.message);
                 return result;
             }
-            
+
             System.out.println("Found " + semesterCourses.size() + " courses with exercises in locked schedule\n");
-            
-            // ═══════════════════════════════════════════════════════════════
-            // Generate new schedule ID for exams/colloquiums
-            // ═══════════════════════════════════════════════════════════════
+
             int newScheduleId = generateNewScheduleId();
             List<FailedCourse> failedList = new ArrayList<>();
-            
-            // Determine schedule weeks
+
             LocalDate semStart = (semester % 2 != 0) ? winterStart : summerStart;
             if (semStart == null) {
                 result.success = false;
                 result.message = "ERROR: No active academic year defined";
                 return result;
             }
-            
+
             List<LocalDate> colloquium1Weeks = getWeekDates(academicYear, semester, 5, 7);
             List<LocalDate> colloquium2Weeks = getWeekDates(academicYear, semester, 9, 11);
             List<LocalDate> retakeColloquiumWeeks = getWeekDates(academicYear, semester, 12, 14);
@@ -2006,29 +1830,24 @@ public class EventValidationService {
             int colloquium1Count = 0;
             int colloquium2Count = 0;
             int retakeColloquiumCount = 0;
-            
+
             int weekdayColloquiums = 0;
             int saturdayColloquiums = 0;
-            
+
             System.out.println("PHASE 1: Scheduling Colloquium 1 (Week 5-7)...\n");
-            
+
            List<Course> semesterCoursesAdded = new ArrayList<>();
 
-            
-            // fix this
             for (Course course : semesterCourses) {
                 if (course.colloquium1Week != null && course.colloquium1Week > 0) {
                     int professorId = findLectureProfessor(course.idCourse);
                     if (professorId == 0) continue;
-                    
+
                     SchedulingResult schedResult = scheduleColloquiumDuringExerciseTime(
-                        newScheduleId, course, professorId, colloquium1Weeks, 
+                        newScheduleId, course, professorId, colloquium1Weeks,
                         "COLLOQUIUM_1", failedList, lockedEvents
                     );
 
-                    
-
-                    
                     if (schedResult.success) {
                         if (!semesterCoursesAdded.contains(course)) {
                             semesterCoursesAdded.add(course);
@@ -2039,27 +1858,26 @@ public class EventValidationService {
                     }
                 }
             }
-            // fix this
-            
-            System.out.println("✓ Colloquium 1: " + colloquium1Count + " courses (" + 
+
+            System.out.println("✓ Colloquium 1: " + colloquium1Count + " courses (" +
                             weekdayColloquiums + " weekday, " + saturdayColloquiums + " Saturday)\n");
-            
+
             int weekday1 = weekdayColloquiums;
             weekdayColloquiums = 0;
             saturdayColloquiums = 0;
-            
+
             semesterCoursesAdded.clear();
             System.out.println("PHASE 2: Scheduling Colloquium 2 (Week 9-11)...\n");
             for (Course course : semesterCourses) {
                 if (course.colloquium2Week != null && course.colloquium2Week > 0) {
                     int professorId = findLectureProfessor(course.idCourse);
                     if (professorId == 0) continue;
-                    
+
                     SchedulingResult schedResult = scheduleColloquiumDuringExerciseTime(
-                        newScheduleId, course, professorId, colloquium2Weeks, 
+                        newScheduleId, course, professorId, colloquium2Weeks,
                         "COLLOQUIUM_2", failedList, lockedEvents
                     );
-                    
+
                     if (schedResult.success) {
                         if (!semesterCoursesAdded.contains(course)) {
                             semesterCoursesAdded.add(course);
@@ -2070,24 +1888,24 @@ public class EventValidationService {
                     }
                 }
             }
-            System.out.println("✓ Colloquium 2: " + colloquium2Count + " courses (" + 
+            System.out.println("✓ Colloquium 2: " + colloquium2Count + " courses (" +
                             weekdayColloquiums + " weekday, " + saturdayColloquiums + " Saturday)\n");
-            
+
             int weekday2 = weekdayColloquiums;
             weekdayColloquiums = 0;
             saturdayColloquiums = 0;
-            
+
             semesterCoursesAdded.clear();
             System.out.println("PHASE 3: Scheduling Retake Colloquiums (Week 12-14)...\n");
             for (Course course : semesterCourses) {
                 int professorId = findLectureProfessor(course.idCourse);
                 if (professorId == 0) continue;
-                
+
                 SchedulingResult schedResult = scheduleColloquiumDuringExerciseTime(
-                    newScheduleId, course, professorId, retakeColloquiumWeeks, 
+                    newScheduleId, course, professorId, retakeColloquiumWeeks,
                     "RETAKE_COLLOQUIUM", failedList, lockedEvents
                 );
-                
+
                 if (schedResult.success) {
                     if (!semesterCoursesAdded.contains(course)) {
                         semesterCoursesAdded.add(course);
@@ -2095,21 +1913,17 @@ public class EventValidationService {
                     }
                     weekdayColloquiums += schedResult.weekdayCount;
                     saturdayColloquiums += schedResult.saturdayCount;
-                        
+
                 }
             }
-            System.out.println("✓ Retake Colloquiums: " + retakeColloquiumCount + " courses (" + 
+            System.out.println("✓ Retake Colloquiums: " + retakeColloquiumCount + " courses (" +
                             weekdayColloquiums + " weekday, " + saturdayColloquiums + " Saturday)\n");
-            
+
             int weekday3 = weekdayColloquiums;
             int totalWeekday = weekday1 + weekday2 + weekday3;
-            
-        
-            // ═══════════════════════════════════════════════════════════════
-            // VALIDATION: Check if ANY weekday colloquiums were scheduled
-            // ═══════════════════════════════════════════════════════════════
+
             int totalEvents = colloquium1Count + colloquium2Count + retakeColloquiumCount;
-            
+
             if (totalWeekday == 0 && (colloquium1Count + colloquium2Count + retakeColloquiumCount) > 0) {
                 result.success = false;
                 result.message = "ERROR: Schedule generation ABORTED!\n\n" +
@@ -2118,16 +1932,15 @@ public class EventValidationService {
                             "LOCKED SCHEDULE: " + lockedScheduleId + "\n" +
                             "TARGET WEEKS: Colloquium 1 (week 7-8), Colloquium 2 (week 13-14), Retake (week 15)\n\n" +
                             "SOLUTION: Verify that locked schedule has exercise slots during the colloquium weeks.";
-                
+
                 System.out.println("\n" + "!".repeat(70));
                 System.out.println(result.message);
                 System.out.println("!".repeat(70));
-                
+
                 deleteSchedule(newScheduleId);
                 return result;
             }
-            
-            // Generate summary
+
             StringBuilder summary = new StringBuilder();
             summary.append("\n").append("=".repeat(50)).append("\n");
             summary.append("COMPLETE SCHEDULE GENERATION COMPLETED\n");
@@ -2144,22 +1957,22 @@ public class EventValidationService {
             summary.append(" • Weekday colloquiums: ").append(totalWeekday).append("\n");
             summary.append(" • Failed courses: ").append(failedList.size()).append("\n");
             summary.append("=".repeat(50));
-            
+
             System.out.println(summary.toString());
-            
+
             loadAcademicEvents();
-            
+
             result.scheduleId = newScheduleId;
             result.successfulCourses = totalEvents;
             result.failedCourses = failedList.size();
             result.failedCoursesList = failedList;
             result.success = (failedList.size() == 0);
-            result.message = result.success ? 
+            result.message = result.success ?
                 "OK: All colloquiums, exams, and retakes scheduled successfully (based on locked schedule " + lockedScheduleId + ")" :
                 "WARNING: Some courses could not be scheduled";
-            
+
             return result;
-            
+
         } catch (Exception e) {
             e.printStackTrace();
             result.success = false;
@@ -2168,13 +1981,12 @@ public class EventValidationService {
         }
     }
 
-
     private Integer findLockedScheduleId() throws SQLException {
         String query = "SELECT DISTINCT schedule_id FROM academic_event " +
                     "WHERE locked_by_admin = TRUE AND schedule_id IS NOT NULL " +
                     "ORDER BY schedule_id DESC LIMIT 1";
-        
-        try (Statement stmt = conn.createStatement(); 
+
+        try (Statement stmt = conn.createStatement();
             ResultSet rs = stmt.executeQuery(query)) {
             if (rs.next()) {
                 int scheduleId = rs.getInt("schedule_id");
@@ -2183,18 +1995,15 @@ public class EventValidationService {
             }
         }
         System.out.println("⚠ No locked schedule found!");
-        return null;  // Return null instead of 0
+        return null;
     }
-
-
-
 
     private List<AcademicEvent> getEventsByScheduleId(int scheduleIdFilter) throws SQLException {
     List<AcademicEvent> result = new ArrayList<>();
     String sql = "SELECT id, course_id, created_by_professor, type_enum, starts_at, ends_at, " +
-                 "room_id, notes, schedule_id, day " +  // ← ADD 'day' HERE
+                 "room_id, notes, schedule_id, day " +
                  "FROM academic_event WHERE schedule_id = ? ORDER BY starts_at";
-    
+
     try (PreparedStatement ps = conn.prepareStatement(sql)) {
         ps.setInt(1, scheduleIdFilter);
         try (ResultSet rs = ps.executeQuery()) {
@@ -2207,24 +2016,24 @@ public class EventValidationService {
                 event.typeEnum = rs.getString("type_enum");
                 event.notes = rs.getString("notes");
                 event.scheduleId = rs.getInt("schedule_id");
-                event.day = rs.getString("day");  // ← ADD THIS LINE
-                
+                event.day = rs.getString("day");
+
                 Timestamp startTs = rs.getTimestamp("starts_at");
                 Timestamp endTs = rs.getTimestamp("ends_at");
-                
+
                 if (startTs != null) {
                     LocalDateTime startLdt = startTs.toLocalDateTime();
                     event.date = startLdt.toLocalDate();
                     event.startTime = startLdt.toLocalTime();
                     event.startsAt = startLdt;
                 }
-                
+
                 if (endTs != null) {
                     LocalDateTime endLdt = endTs.toLocalDateTime();
                     event.endTime = endLdt.toLocalTime();
                     event.endsAt = endLdt;
                 }
-                
+
                 result.add(event);
             }
         }
@@ -2232,15 +2041,12 @@ public class EventValidationService {
     return result;
 }
 
-
-
-
     private static class SchedulingResult {
         boolean success;
         int weekdayCount;
         int saturdayCount;
         Boolean moreThanOneGroup;
-        
+
         SchedulingResult(boolean success, int weekday, int saturday, Boolean state) {
             this.success = success;
             this.weekdayCount = weekday;
@@ -2250,18 +2056,18 @@ public class EventValidationService {
     }
 
     private SchedulingResult scheduleColloquiumDuringExerciseTime(
-        int scheduleId, 
-        Course course, 
+        int scheduleId,
+        Course course,
         int professorId,
-        List<LocalDate> availableWeeks, 
+        List<LocalDate> availableWeeks,
         String colloquiumType,
-        List<FailedCourse> failedList, 
+        List<FailedCourse> failedList,
         List<AcademicEvent> lockedEvents
     ) {
         try {
-            // Find EXERCISE slots for this course FROM LOCKED SCHEDULE ONLY
+
             List<AcademicEvent> exerciseSlots = new ArrayList<>();
-            
+
             for (AcademicEvent event : lockedEvents) {
                 if (event.idCourse == course.idCourse) {
                     if ("EXERCISE".equals(event.typeEnum) || "LAB".equals(event.typeEnum)) {
@@ -2269,75 +2075,69 @@ public class EventValidationService {
                     }
                 }
             }
-            
-            // PRIORITY: Use LAB slots first (if available), otherwise EXERCISE
+
             List<AcademicEvent> targetSlots;
             String slotType;
-            
+
             if (!exerciseSlots.isEmpty()) {
                 targetSlots = exerciseSlots;
                 slotType = "EXERCISE";
                 System.out.println("  → " + course.name + ": Found " + exerciseSlots.size() + " EXERCISE groups in locked schedule");
             } else {
-                failedList.add(new FailedCourse(course.idCourse, course.name, 
+                failedList.add(new FailedCourse(course.idCourse, course.name,
                     "No EXERCISE slots found in locked schedule", course.semester));
                 System.out.println("  ✗ " + course.name + ": No EXERCISE slots in locked schedule");
                 return new SchedulingResult(false, 0, 0, true);
             }
-            
+
             int successfullyScheduled = 0;
             int weekdayCount = 0;
             int saturdayCount = 0;
             Boolean alreadyAdded = false;
-            // For each LAB/EXERCISE group, schedule colloquium at same time
+
             for (int groupIndex = 0; groupIndex < targetSlots.size(); groupIndex++) {
                 AcademicEvent slot = targetSlots.get(groupIndex);
-                
+
                 LocalDate colloquiumDate = null;
                 Room selectedRoom = null;
                 LocalTime colloquiumStart = slot.startTime;
                 LocalTime colloquiumEnd = slot.endTime;
                 boolean isSaturday = false;
-                
-                // PRIORITY 1: Try same time as LAB/EXERCISE but ANY weekday in target week
+
                 for (LocalDate weekDate : availableWeeks) {
-                    // Try Monday through Friday
-                    DayOfWeek[] daysOfWeek = new DayOfWeek[] { 
-                        DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, 
-                        DayOfWeek.THURSDAY, DayOfWeek.FRIDAY 
+
+                    DayOfWeek[] daysOfWeek = new DayOfWeek[] {
+                        DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY,
+                        DayOfWeek.THURSDAY, DayOfWeek.FRIDAY
                     };
-                    
+
                     for (DayOfWeek dow : daysOfWeek) {
                         LocalDate candidateDate = weekDate.with(TemporalAdjusters.nextOrSame(dow));
-                        
-                        // Must be within week range.
+
                         if (!isDateInWeekRange(candidateDate, availableWeeks)) continue;
                         if (isHoliday(candidateDate)) continue;
                         if (candidateDate.getDayOfWeek() == DayOfWeek.SUNDAY) continue;
 
-                        // Ovdje prekida kod error glitch fix
-                        // Kolokvijumi sa vise grupa se dodaju kao dupli
                         int colloquiumsThisWeek = countTestsInWeek(scheduleId, candidateDate, course);
                         System.out.println(" There's " + colloquiumsThisWeek + " quolloquiums ");
                         if (colloquiumsThisWeek >= 2) continue;
-                        // Try same room as LAB/EXERCISE
+
                         Room slotRoom = rooms.get(slot.idRoom);
                         if (slotRoom != null && slotRoom.isActive) {
                             if (!hasConflictForDateInSchedule(scheduleId, candidateDate, slotRoom.idRoom, professorId, colloquiumStart, colloquiumEnd, course))
                             {
                                 colloquiumDate = candidateDate;
                                 selectedRoom = slotRoom;
-            
+
                                 System.out.println("    ✓ Group " + (groupIndex + 1) + ": Same time/room as " + slotType + " on " + dow + " - " + colloquiumDate + " at " + colloquiumStart + " in room " + slotRoom.idRoom + " with course id: " + course.idCourse);
                                 break;
                             }
                         }
-                        
-                        // Try alternative room at same time
+
                         List<Room> alternativeRooms = getSuitableRooms(false, 20);
                         for (Room altRoom : alternativeRooms) {
-                            if (!hasConflictForDateInSchedule(scheduleId, candidateDate, altRoom.idRoom, 
-                                                            professorId, colloquiumStart, colloquiumEnd, 
+                            if (!hasConflictForDateInSchedule(scheduleId, candidateDate, altRoom.idRoom,
+                                                            professorId, colloquiumStart, colloquiumEnd,
                                                             course)) {
                                 colloquiumDate = candidateDate;
                                 selectedRoom = altRoom;
@@ -2345,26 +2145,25 @@ public class EventValidationService {
                                 break;
                             }
                         }
-                        
+
                         if (colloquiumDate != null) break;
                     }
-                    
+
                     if (colloquiumDate != null) break;
                 }
-                
-                // PRIORITY 2: Try other weekday slots
+
                 if (colloquiumDate == null) {
                     System.out.println("    → Group " + (groupIndex + 1) + ": Trying other weekday slots...");
-                    
+
                     for (LocalDate weekDate : availableWeeks) {
                         DayOfWeek[] daysOfWeek = new DayOfWeek[] { DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY, DayOfWeek.FRIDAY };
                         for (DayOfWeek dow : daysOfWeek) {
                             LocalDate candidateDate = weekDate.with(TemporalAdjusters.nextOrSame(dow));
-                            
+
                             if (!isDateInWeekRange(candidateDate, availableWeeks)) continue;
                             if (isHoliday(candidateDate)) continue;
                             if (countTestsInWeek(scheduleId, candidateDate, course) >= 2) continue;
-                            
+
                             LocalTime[] timeSlots = {
                                 LocalTime.of(8, 0), LocalTime.of(8, 15), LocalTime.of(8, 30), LocalTime.of(8, 45),
                                 LocalTime.of(9, 0), LocalTime.of(9, 15), LocalTime.of(9, 30), LocalTime.of(9, 45),
@@ -2378,14 +2177,14 @@ public class EventValidationService {
                                 LocalTime.of(17, 0), LocalTime.of(17, 15), LocalTime.of(17, 30), LocalTime.of(17, 45),
                                 LocalTime.of(18, 0), LocalTime.of(18, 15), LocalTime.of(18, 30), LocalTime.of(18, 45)
                             };
-                            
+
                             for (LocalTime start : timeSlots) {
                                 LocalTime end = start.plusHours(2);
-                                
+
                                 List<Room> availableRooms = getSuitableRooms(false, 20);
                                 for (Room room : availableRooms) {
-                                    if (!hasConflictForDateInSchedule(scheduleId, candidateDate, room.idRoom, 
-                                                                    professorId, start, end, 
+                                    if (!hasConflictForDateInSchedule(scheduleId, candidateDate, room.idRoom,
+                                                                    professorId, start, end,
                                                                     course)) {
                                         colloquiumDate = candidateDate;
                                         selectedRoom = room;
@@ -2402,21 +2201,20 @@ public class EventValidationService {
                         if (colloquiumDate != null) break;
                     }
                 }
-                
-                // PRIORITY 3: LAST RESORT - Saturday
+
                 if (colloquiumDate == null) {
                     System.out.println("    → Group " + (groupIndex + 1) + ": Trying Saturday backup...");
-                    
+
                     for (LocalDate weekDate : availableWeeks) {
                         LocalDate saturday = weekDate.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY));
-                        
+
                         if (isHoliday(saturday)) continue;
                         if (countTestsInWeek(scheduleId, saturday, course) >= 2) continue;
-                        
+
                         List<Room> availableRooms = getSuitableRooms(false, 20);
                         for (Room room : availableRooms) {
-                            if (!hasConflictForDateInSchedule(scheduleId, saturday, room.idRoom, 
-                                                            professorId, colloquiumStart, colloquiumEnd, 
+                            if (!hasConflictForDateInSchedule(scheduleId, saturday, room.idRoom,
+                                                            professorId, colloquiumStart, colloquiumEnd,
                                                             course)) {
                                 colloquiumDate = saturday;
                                 selectedRoom = room;
@@ -2428,23 +2226,20 @@ public class EventValidationService {
                         if (colloquiumDate != null) break;
                     }
                 }
-                
-                // Could not schedule this group
+
                 if (colloquiumDate == null || selectedRoom == null) {
                     System.out.println("    ✗ Group " + (groupIndex + 1) + ": Could not find slot");
                     continue;
                 }
-                
-                // Save colloquium
+
                 LocalDateTime startsAt = LocalDateTime.of(colloquiumDate, colloquiumStart);
                 LocalDateTime endsAt = LocalDateTime.of(colloquiumDate, colloquiumEnd);
                 String dayName = getCroatianDayName(colloquiumDate.getDayOfWeek());
                 String notes = "Group " + (groupIndex + 1) + " - replaces " + slotType;
-                
+
                 saveColloquiumToDatabase(scheduleId, course.idCourse, professorId, dayName,
                                         startsAt, endsAt, selectedRoom.idRoom, colloquiumType, notes);
-                
-                // Count this group (but we'll only count it as 1 course overall)
+
                 if(!alreadyAdded){
                     alreadyAdded = true;
                 }
@@ -2455,20 +2250,17 @@ public class EventValidationService {
                     weekdayCount++;
                 }
             }
-            
-            // Check if at least one group was scheduled
+
             if (successfullyScheduled == 0) {
-                failedList.add(new FailedCourse(course.idCourse, course.name, 
+                failedList.add(new FailedCourse(course.idCourse, course.name,
                     "Could not schedule any colloquium groups", course.semester));
                 return new SchedulingResult(false, 0, 0, true);
             }
-            
-            // Return success=true for this COURSE (not per group)
-            // But preserve the actual weekday/saturday counts (which may be > 1 if multiple groups)
+
             return new SchedulingResult(true, weekdayCount, saturdayCount, true);
-            
+
         } catch (Exception e) {
-            failedList.add(new FailedCourse(course.idCourse, course.name, 
+            failedList.add(new FailedCourse(course.idCourse, course.name,
                 "Exception: " + e.getMessage(), course.semester));
             return new SchedulingResult(false, 0, 0, false);
         }
@@ -2476,7 +2268,7 @@ public class EventValidationService {
 
     private boolean isDateInWeekRange(LocalDate date, List<LocalDate> weekDates) {
         if (weekDates.isEmpty()) return false;
-        
+
         LocalDate firstDate = weekDates.get(0);
         LocalDate lastDate = weekDates.get(weekDates.size() - 1);
         return !date.isBefore(firstDate) && !date.isAfter(lastDate);
@@ -2491,14 +2283,13 @@ public class EventValidationService {
         return false;
     }
 
-
     private int countTestsInWeek(int scheduleId, LocalDate date, Course course) {
         LocalDate weekStart = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         LocalDate weekEnd = date.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY));
-        
+
         int count = 0;
         List<Integer> couresIds = new ArrayList<Integer>();
-        
+
         for (AcademicEvent event : academicEvents.values()) {
             if (event.scheduleId == scheduleId && event.date != null) {
                 if (!event.date.isBefore(weekStart) && !event.date.isAfter(weekEnd)) {
@@ -2506,7 +2297,7 @@ public class EventValidationService {
                         if(event.idCourse == course.idCourse) continue;
                         if(couresIds.contains(event.idCourse)) continue;
                         couresIds.add(event.idCourse);
-                        count++;                                  
+                        count++;
                     }
                 }
             }
@@ -2514,40 +2305,32 @@ public class EventValidationService {
         return count;
     }
 
-
-
     private void deleteSchedule(int scheduleId) throws SQLException {
         String delete1 = "DELETE FROM academic_event WHERE schedule_id = ?";
         String delete2 = "DELETE FROM schedule WHERE id = ?";
-        
+
         try (PreparedStatement ps1 = conn.prepareStatement(delete1)) {
             ps1.setInt(1, scheduleId);
             ps1.executeUpdate();
         }
-        
+
         try (PreparedStatement ps2 = conn.prepareStatement(delete2)) {
             ps2.setInt(1, scheduleId);
             ps2.executeUpdate();
         }
-        
+
         System.out.println("Rolled back schedule ID: " + scheduleId);
     }
 
-
-
-
-
     private List<LocalDate> getWeekDates(int academicYear, int semester, int startWeek, int endWeek) {
         List<LocalDate> dates = new ArrayList<>();
-        
+
         LocalDate semStart = (semester % 2 != 0) ? winterStart : summerStart;
         if (semStart == null) return dates;
-        
-        // Calculate actual weeks from semester start
+
         LocalDate weekStart = semStart.plusWeeks(startWeek - 1);
         LocalDate weekEnd = semStart.plusWeeks(endWeek);
-        
-        // Define which days you want (1=Monday, 2=Tuesday, ..., 7=Sunday)
+
         Set<DayOfWeek> targetDays = Set.of(
             DayOfWeek.MONDAY,
             DayOfWeek.TUESDAY,
@@ -2557,7 +2340,7 @@ public class EventValidationService {
             DayOfWeek.SATURDAY,
             DayOfWeek.SUNDAY
         );
-        
+
         LocalDate current = weekStart;
         while (!current.isAfter(weekEnd)) {
             if (targetDays.contains(current.getDayOfWeek())) {
@@ -2565,10 +2348,9 @@ public class EventValidationService {
             }
             current = current.plusDays(1);
         }
-        
+
         return dates;
     }
-
 
     private void saveColloquiumToDatabase(int scheduleId, int courseId, int professorId,
                                         String day, LocalDateTime startsAt, LocalDateTime endsAt,
@@ -2576,7 +2358,7 @@ public class EventValidationService {
         String insert = "INSERT INTO academic_event (course_id, created_by_professor, type_enum, " +
                     "starts_at, ends_at, room_id, is_published, locked_by_admin, schedule_id, day, notes) " +
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        
+
         try (PreparedStatement pstmt = conn.prepareStatement(insert)) {
             pstmt.setInt(1, courseId);
             pstmt.setLong(2, professorId);
@@ -2584,14 +2366,13 @@ public class EventValidationService {
             pstmt.setTimestamp(4, Timestamp.valueOf(startsAt));
             pstmt.setTimestamp(5, Timestamp.valueOf(endsAt));
             pstmt.setInt(6, roomId);
-            pstmt.setBoolean(7, true); // ispublished
-            pstmt.setBoolean(8, false); // lockedbyadmin
+            pstmt.setBoolean(7, true);
+            pstmt.setBoolean(8, false);
             pstmt.setInt(9, scheduleId);
             pstmt.setString(10, day);
             pstmt.setString(11, notes);
             pstmt.executeUpdate();
-            
-            // Also add to cache
+
             AcademicEvent newEvent = new AcademicEvent();
             newEvent.idCourse = courseId;
             newEvent.idProfessor = professorId;
@@ -2609,71 +2390,51 @@ public class EventValidationService {
         }
     }
 
-
-    private boolean hasConflictForDateInSchedule(int scheduleId, LocalDate date, int roomId, 
-                                                int professorId, LocalTime startTime, LocalTime endTime, 
+    private boolean hasConflictForDateInSchedule(int scheduleId, LocalDate date, int roomId,
+                                                int professorId, LocalTime startTime, LocalTime endTime,
                                                 Course course) {
         for (AcademicEvent event : academicEvents.values()) {
-            // Only check events in SAME schedule
+
             if (event.scheduleId != scheduleId) continue;
-            
-            // Must have same date
+
             if (event.date == null || !event.date.equals(date)) continue;
-            
-            // Check time overlap
+
             if (event.startTime == null || event.endTime == null) continue;
-            
+
             boolean timeOverlap = startTime.isBefore(event.endTime) && endTime.isAfter(event.startTime);
             if (!timeOverlap) continue;
-            
-            
-            // Check room conflict
+
             if (event.idRoom == roomId) return true;
-            
-            // Check professor conflict
+
             if (event.idProfessor == professorId) return true;
-            
-            // Check semester conflict - students from same semester can't have overlapping events
+
             Course eventCourse = courses.get(event.idCourse);
             if (eventCourse != null && eventCourse.semester == course.semester) {
                 return true;
             }
         }
-        
-        return false; // No conflict
+
+        return false;
     }
-
-
-    //endregion
-
-
-
-    //region SixSchedules
 
     public ScheduleResult generateSixSchedulesWithDifferentPriorities() {
         ScheduleResult result = new ScheduleResult();
         try {
             System.out.println("=== GENERATING 6 SCHEDULES WITH DIFFERENT YEAR PRIORITIES ===\n");
 
-            // Popuni keševe (course_professor, professor_availability) JEDNOM za svih
-            // 6 rasporeda umjesto ponovljenih upita po predmetu - vidi preloadStaticLookups().
             preloadStaticLookups();
             eventsByScheduleIdThisRun = new HashMap<>();
             ScheduleProgress.write(0, 6, 0, courses.size(), "Priprema generisanja...", false, null, null);
 
-            // Cijelo generisanje (svih 6 rasporeda) u JEDNOJ transakciji umjesto
-            // implicitnog auto-commit-a po pojedinačnom INSERT-u - drastično manje
-            // network round-trip + commit latencije ka udaljenoj bazi.
             conn.setAutoCommit(false);
 
-            // Define the 6 different priority orders
             int[][] priorityOrders = {
-                    { 1, 2, 3 }, // Schedule 1
-                    { 1, 3, 2 }, // Schedule 2
-                    { 2, 1, 3 }, // Schedule 3
-                    { 2, 3, 1 }, // Schedule 4
-                    { 3, 1, 2 }, // Schedule 5
-                    { 3, 2, 1 } // Schedule 6
+                    { 1, 2, 3 },
+                    { 1, 3, 2 },
+                    { 2, 1, 3 },
+                    { 2, 3, 1 },
+                    { 3, 1, 2 },
+                    { 3, 2, 1 }
             };
 
             List<Integer> generatedScheduleIds = new ArrayList<>();
@@ -2681,8 +2442,6 @@ public class EventValidationService {
             int failCount = 0;
             List<FailedCourse> allFailedCourses = new ArrayList<>();
 
-
-            // Generate each of the 6 schedules
             for (int i = 0; i < 6; i++) {
                 int[] priorityOrder = priorityOrders[i];
                 System.out.println("\n>>> SCHEDULE " + (i + 1) + " <<<");
@@ -2706,7 +2465,6 @@ public class EventValidationService {
                 }
             }
 
-            // Print summary
             StringBuilder summary = new StringBuilder();
             summary.append("\n").append("=".repeat(50)).append("\n");
             summary.append("GENERATION COMPLETE\n");
@@ -2723,14 +2481,14 @@ public class EventValidationService {
 
             System.out.println(summary.toString());
 
-            loadAcademicEvents(); // Reload to reflect all new events
+            loadAcademicEvents();
 
             result.scheduleId = generatedScheduleIds.isEmpty() ? 0 : generatedScheduleIds.get(0);
             result.successfulCourses = successCount;
             result.failedCourses = failCount;
-            result.failedCoursesList = allFailedCourses;  // This is the key
+            result.failedCoursesList = allFailedCourses;
             result.success = (failCount == 0);
-            
+
             if (failCount > 0) {
                 result.message = "WARNING: Generated " + successCount + "/6 schedules. " +
                             allFailedCourses.size() + " courses failed";
@@ -2763,24 +2521,19 @@ public class EventValidationService {
         }
     }
 
-    /**
-     * Generates a single schedule with specified year priority order
-     */
-    private int generateScheduleWithYearPriority(int[] yearPriorityOrder, 
+    private int generateScheduleWithYearPriority(int[] yearPriorityOrder,
                                              List<FailedCourse> failedList) throws SQLException {
         int scheduleId = generateNewScheduleId();
 
-        // Group courses by year/semester
         Map<Integer, List<Course>> coursesByYear = new HashMap<>();
         for (int year = 1; year <= 3; year++) {
             coursesByYear.put(year, new ArrayList<>());
         }
 
-        // Load and categorize all courses (convert semester 1-6 to year 1-3)
         for (Course course : courses.values()) {
-            // Semester 1,2 -> Year 1; Semester 3,4 -> Year 2; Semester 5,6 -> Year 3
+
             int year = (course.semester + 1) / 2;
-            // Ensure year is within valid range 1-3
+
             if (year < 1)
                 year = 1;
             if (year > 3)
@@ -2790,10 +2543,8 @@ public class EventValidationService {
 
         int totalScheduled = 0;
 
-        // ===== PHASE 1: LAB CLASSES =====
         System.out.println("Phase 1: Scheduling LAB classes...");
 
-        // First: Priority year labs
         for (int priorityYear : yearPriorityOrder) {
             List<Course> yearCourses = coursesByYear.get(priorityYear);
             for (Course course : yearCourses) {
@@ -2806,7 +2557,6 @@ public class EventValidationService {
             }
         }
 
-        // Then: Non-priority year labs (fill gaps)
         for (int year = 1; year <= 3; year++) {
             List<Course> yearCourses = coursesByYear.get(year);
             for (Course course : yearCourses) {
@@ -2820,10 +2570,8 @@ public class EventValidationService {
             }
         }
 
-        // ===== PHASE 2: NON-LAB CLASSES =====
         System.out.println("Phase 2: Scheduling NON-LAB classes...");
 
-        // First: Priority year non-labs
         for (int priorityYear : yearPriorityOrder) {
             List<Course> yearCourses = coursesByYear.get(priorityYear);
             for (Course course : yearCourses) {
@@ -2836,7 +2584,6 @@ public class EventValidationService {
             }
         }
 
-        // Then: Non-priority year non-labs (fill gaps)
         for (int year = 1; year <= 3; year++) {
             List<Course> yearCourses = coursesByYear.get(year);
             for (Course course : yearCourses) {
@@ -2850,10 +2597,8 @@ public class EventValidationService {
             }
         }
 
-        // ===== PHASE 3: ONLINE CLASSES =====
         System.out.println("Phase 3: Scheduling ONLINE classes...");
 
-        // First: Priority year online
         for (int priorityYear : yearPriorityOrder) {
             List<Course> yearCourses = coursesByYear.get(priorityYear);
             for (Course course : yearCourses) {
@@ -2866,7 +2611,6 @@ public class EventValidationService {
             }
         }
 
-        // Then: Non-priority year online (fill gaps)
         for (int year = 1; year <= 3; year++) {
             List<Course> yearCourses = coursesByYear.get(year);
             for (Course course : yearCourses) {
@@ -2880,16 +2624,10 @@ public class EventValidationService {
             }
         }
 
-        // ===== PHASE 4: EXAMS/COLLOQUIUMS =====
-        // generateColloquiums(scheduleId, failedList);
-
         System.out.println("Total courses scheduled: " + totalScheduled);
         return scheduleId;
     }
 
-    /**
-     * Checks if a course is already scheduled in this schedule
-     */
     private boolean isAlreadyScheduledInSchedule(int scheduleId, int courseId) {
         List<AcademicEvent> events = eventsByScheduleIdThisRun.get(scheduleId);
         if (events == null) {
@@ -2903,11 +2641,6 @@ public class EventValidationService {
         return false;
     }
 
-    /**
-     * Schedules a single course for the given schedule
-     * Respects existing time slot constraints within the same schedule
-     * Returns "OK" on success, error message on failure
-     */
     private String scheduleCourseForSchedule(int scheduleId, Course course,
                                             List<FailedCourse> failedList) {
         try {
@@ -2920,11 +2653,6 @@ public class EventValidationService {
             ScheduleProgress.write(currentScheduleIndex, 6, currentCourseCounter, courses.size(),
                     "Raspored " + currentScheduleIndex + "/6 • Predmet: " + course.name, false, null, null);
 
-            // Predmet može upasti u više od jedne faze u generateScheduleWithYearPriority
-            // (npr. labsPerWeek > 0 I is_online = true istovremeno), pa bi bez ove provjere
-            // svaka faza nezavisno rasporedila iste časove predmeta - rezultat su duplirani
-            // termini "razbacani" po više dana (fond časova izgleda razbijen iako
-            // lectures_per_week/exercises_per_week/labs_per_week nisu problem).
             if (isAlreadyScheduledInSchedule(scheduleId, course.idCourse)) {
                 return "ALREADY_SCHEDULED";
             }
@@ -2935,7 +2663,7 @@ public class EventValidationService {
                     "Invalid hours: " + totalHours + " (must be 4-6)", course.semester));
                 return "SKIP";
             }
-            
+
             int lectureProfId = findLectureProfessor(course.idCourse);
             if (lectureProfId == 0) {
                 failedList.add(new FailedCourse(course.idCourse, course.name,
@@ -2943,22 +2671,16 @@ public class EventValidationService {
                 return "SKIP";
             }
 
-            // Find exercise professor
             int exerciseProfId = findExerciseProfessor(course.idCourse);
             if (exerciseProfId == 0) {
                 exerciseProfId = lectureProfId;
             }
 
-            // Get available days for lecture professor (poštuje i eventualni zahtjev
-            // "ovaj predmet baš tim danima" - vidi getPreferredDaysForCourse)
             List<String> availableDays = getPreferredDaysForCourse(lectureProfId, course.idCourse);
             if (availableDays.isEmpty()) {
                 availableDays.addAll(Arrays.asList("ponedeljak", "utorak", "srijeda", "cetvrtak", "petak"));
             }
 
-            // Get suitable rooms. requiresComputerLab primjenjuje se na predavanja isto
-            // kao i na vježbe/lab (nezavisno od labsPerWeek); expectedStudents, kad je
-            // postavljen, zamjenjuje default minimalni kapacitet sale.
             int lectureMinCapacity = (course.expectedStudents != null && course.expectedStudents > 0)
                     ? course.expectedStudents : 30;
             int labMinCapacity = (course.expectedStudents != null && course.expectedStudents > 0)
@@ -2974,10 +2696,6 @@ public class EventValidationService {
                 labRooms = lectureRooms;
             }
 
-            // Onlajn predmet ne zahtijeva fizičku salu: zamijeni liste sala jednim
-            // "virtuelnim" mjestom (idRoom = 0) tako da se dan/sat i dalje traže po
-            // dostupnosti profesora, ali se pri upisu termina room_id upisuje kao NULL
-            // i termin nikad ne "zauzima" niti sukobljava stvarnu salu.
             if (course.isOnline) {
                 Room virtualRoom = new Room();
                 virtualRoom.idRoom = 0;
@@ -2989,12 +2707,10 @@ public class EventValidationService {
                 labRooms = new ArrayList<>(List.of(virtualRoom));
             }
 
-            // Try to schedule as two days (preferred for 5-6 hours, optimal for 4)
             int addedTerms = scheduleAsTwoDaysWithinSchedule(scheduleId, course,
                     lectureProfId, exerciseProfId,
                     availableDays, lectureRooms, labRooms);
 
-            // If failed and total hours is 4, try as one block
             if (addedTerms == 0 && totalHours == 4) {
                 addedTerms = scheduleAsOneBlockWithinSchedule(scheduleId, course, lectureProfId,
                         availableDays, lectureRooms);
@@ -3011,29 +2727,16 @@ public class EventValidationService {
                 "Could not find suitable time slots", course.semester));
             return "FAILED";
 
-
         } catch (SQLException e) {
             return "ERROR: " + e.getMessage();
         }
     }
 
-    /**
-     * Vraća SVE profesore/asistente dodijeljene predmetu za datu ulogu
-     * (is_assistant = true/false), po redoslijedu dodavanja.
-     */
     private List<Integer> getAllProfessorsForRole(int courseId, boolean isAssistant) throws SQLException {
         List<Integer> profs = courseProfessorsByCourseAndRole.get(courseId + "_" + isAssistant);
         return profs != null ? new ArrayList<>(profs) : new ArrayList<>();
     }
 
-    /**
-     * Provjerava sukob sale/profesora, BEZ provjere sukoba semestra - koristi se
-     * isključivo za smještanje paralelnih grupa ISTOG predmeta u isti termin kao
-     * grupa 1. hasConflictInSchedule() bi tu uvijek prijavio "sukob semestra" jer
-     * bi upoređivao termin grupe 2 sa terminom grupe 1 istog predmeta/semestra -
-     * što je namjerno dozvoljeno (to je definicija paralelne grupe), pa se ovdje
-     * provjerava samo da druga grupa ne dijeli istu salu ili istog profesora.
-     */
     private boolean hasRoomOrProfessorConflictInSchedule(int scheduleId, String day, int roomId,
             int professorId, LocalTime startTime, LocalTime endTime) {
         List<AcademicEvent> scheduleEvents = eventsByScheduleIdThisRun.getOrDefault(scheduleId, Collections.emptyList());
@@ -3050,18 +2753,9 @@ public class EventValidationService {
         return false;
     }
 
-    /**
-     * Za predmete sa parallel_groups > 1: replicira termine koje je grupa 1 upravo
-     * dobila (isti dan/vrijeme/tip) za svaku dodatnu grupu, tražeći drugu slobodnu
-     * salu i, ako je dostupan, drugog predavača/asistenta (course_professor može
-     * imati više od jednog po ulozi). Ako za neku grupu/blok ne postoji slobodna
-     * sala ili sukobljen je jedini dostupan predavač, ta se grupa jednostavno
-     * preskače (best-effort, ne ruši generisanje ostatka rasporeda).
-     */
     private void scheduleParallelGroups(int scheduleId, Course course,
             List<Room> lectureRooms, List<Room> labRooms) throws SQLException {
 
-        // Termini grupe 1 za ovaj predmet u ovom rasporedu, grupisani po (dan, tip)
         Map<String, List<AcademicEvent>> blocks = new LinkedHashMap<>();
         for (AcademicEvent e : eventsByScheduleIdThisRun.getOrDefault(scheduleId, Collections.emptyList())) {
             if (e.idCourse == course.idCourse) {
@@ -3087,7 +2781,7 @@ public class EventValidationService {
                     candidateProfs = isAssistantRole ? lectureProfs : assistantProfs;
                 }
                 if (candidateProfs.isEmpty()) {
-                    continue; // nema uopšte dodijeljenih profesora za ovu ulogu
+                    continue;
                 }
                 int altProfId = candidateProfs.get((group - 1) % candidateProfs.size());
 
@@ -3095,11 +2789,8 @@ public class EventValidationService {
                         ? lectureRooms
                         : (course.labsPerWeek > 0 ? labRooms : lectureRooms);
 
-                // Nađi sobu koja je slobodna za SVE sate ovog bloka, za odabranog profesora
-                // (candidateRooms je jedan virtuelni "idRoom=0" unos za onlajn predmete,
-                // pa se u tom slučaju u praksi provjerava samo dostupnost profesora)
                 Room chosenRoom = null;
-                for (Room candidate : candidateRooms) {
+                for (Room candidate : orderRoomsByLoad(scheduleId, candidateRooms)) {
                     boolean ok = true;
                     for (AcademicEvent ev : blockEvents) {
                         if (hasRoomOrProfessorConflictInSchedule(scheduleId, ev.day, candidate.idRoom, altProfId,
@@ -3116,7 +2807,7 @@ public class EventValidationService {
                 }
 
                 if (chosenRoom == null) {
-                    continue; // nema slobodne sale (ili slobodnog profesorskog termina) za ovu grupu u ovom bloku
+                    continue;
                 }
 
                 int roomIdToUse = chosenRoom.idRoom;
@@ -3134,13 +2825,6 @@ public class EventValidationService {
 
     private static final int MAX_DAILY_HOURS_PER_SEMESTER = 6;
 
-    /**
-     * Vraća ukupan broj (spojenih, ne-preklapajućih) sati nastave za dati
-     * semestar/godinu na dati dan u okviru ovog rasporeda - preko SVIH predmeta te
-     * godine kombinovano, ne samo jednog predmeta. Preklapajući/susjedni termini
-     * (npr. dvije paralelne grupe istog predmeta u isto vrijeme) se broje samo
-     * jednom, da ne bi vještački naduvali dnevni fond.
-     */
     private int getSemesterHoursOnDay(int scheduleId, int semester, String day) {
         List<LocalTime[]> intervals = new ArrayList<>();
         List<AcademicEvent> scheduleEvents = eventsByScheduleIdThisRun.getOrDefault(scheduleId, Collections.emptyList());
@@ -3172,34 +2856,16 @@ public class EventValidationService {
         return (int) Math.round(totalMinutes / 60.0);
     }
 
-    /**
-     * Da li bi dodavanje bloka od blockHours sati na dati dan/semestar prešlo
-     * dnevni limit od MAX_DAILY_HOURS_PER_SEMESTER časova za tu godinu/semestar
-     * (profesorka je više puta naglasila da dnevni fond ne smije preći 6 časova).
-     */
     private boolean wouldExceedDailyCap(int scheduleId, int semester, String day, int blockHours) {
         return getSemesterHoursOnDay(scheduleId, semester, day) + blockHours > MAX_DAILY_HOURS_PER_SEMESTER;
     }
 
-    /**
-     * Sortira dane po trenutno već zauzetom fondu (rastuće) za dati semestar/godinu
-     * u ovom rasporedu - tako da se PRVO probaju dani koji su najmanje popunjeni.
-     * Bez ovoga bi pohlepni algoritam (bez povratka/backtracking-a) sistematski prvo
-     * pretrpavao isti (prvi u listi) dan do dnevnog limita od 6h, ostavljajući druge
-     * dane prazne, pa bi kasniji predmeti tog semestra mnogo češće ostajali
-     * neraspoređeni nego što je stvarno neophodno - dnevni fond od 6h je dovoljan za
-     * cijelu sedmicu samo ako se ravnomjerno rasporedi po danima.
-     */
     private List<String> sortDaysByLoad(int scheduleId, int semester, List<String> days) {
         List<String> sorted = new ArrayList<>(days);
         sorted.sort(Comparator.comparingInt(d -> getSemesterHoursOnDay(scheduleId, semester, d)));
         return sorted;
     }
 
-    /**
-     * Schedules course as two days (Lectures on day1, Exercises+Labs on day2)
-     * Only checks conflicts WITHIN the same schedule
-     */
     private int scheduleAsTwoDaysWithinSchedule(int scheduleId, Course course,
             int lectureProfId, int exerciseProfId,
             List<String> days, List<Room> lectureRooms,
@@ -3211,14 +2877,14 @@ public class EventValidationService {
         LocalTime lectureStart = null;
         LocalTime exerciseStart = null;
 
-        // Probaj prvo najmanje popunjene dane (vidi sortDaysByLoad) da bi se dnevni
-        // fond od 6h ravnomjerno iskoristio kroz cijelu sedmicu, ne samo prvi dan.
         List<String> daysByLoad = sortDaysByLoad(scheduleId, course.semester, days);
 
-        // Day 1: Find free slot for lectures
+        lectureRooms = orderRoomsByLoad(scheduleId, lectureRooms);
+        labRooms = orderRoomsByLoad(scheduleId, labRooms);
+
         for (String day : daysByLoad) {
             if (wouldExceedDailyCap(scheduleId, course.semester, day, course.lecturesPerWeek)) {
-                continue; // ta godina/semestar bi tog dana prešla 6h - probaj drugi dan
+                continue;
             }
             for (Room room : lectureRooms) {
                 for (int hour = 8; hour <= 17 - course.lecturesPerWeek; hour++) {
@@ -3245,15 +2911,14 @@ public class EventValidationService {
             return 0;
         }
 
-        // Day 2: Find free slot for exercises + labs (must be different day)
         int exerciseHours = course.exercisesPerWeek + course.labsPerWeek;
         List<Room> exerciseRoomList = course.labsPerWeek > 0 ? labRooms : lectureRooms;
 
         for (String day : daysByLoad) {
             if (day.equals(lectureDay))
-                continue; // Must be different day
+                continue;
             if (wouldExceedDailyCap(scheduleId, course.semester, day, exerciseHours)) {
-                continue; // ta godina/semestar bi tog dana prešla 6h - probaj drugi dan
+                continue;
             }
 
             for (Room room : exerciseRoomList) {
@@ -3281,7 +2946,6 @@ public class EventValidationService {
             return 0;
         }
 
-        // Save lectures (each hour separately)
         LocalTime currentTime = lectureStart;
         for (int i = 0; i < course.lecturesPerWeek; i++) {
             LocalDateTime startsAt = convertDayToDate(lectureDay, currentTime);
@@ -3293,7 +2957,6 @@ public class EventValidationService {
             currentTime = currentTime.plusHours(1);
         }
 
-        // Save exercises (each hour separately)
         currentTime = exerciseStart;
         for (int i = 0; i < course.exercisesPerWeek; i++) {
             LocalDateTime startsAt = convertDayToDate(exerciseDay, currentTime);
@@ -3305,7 +2968,6 @@ public class EventValidationService {
             currentTime = currentTime.plusHours(1);
         }
 
-        // Save labs (each hour separately)
         for (int i = 0; i < course.labsPerWeek; i++) {
             LocalDateTime startsAt = convertDayToDate(exerciseDay, currentTime);
             LocalDateTime endsAt = startsAt.plusHours(1);
@@ -3316,23 +2978,20 @@ public class EventValidationService {
             currentTime = currentTime.plusHours(1);
         }
 
-        return 2; // Successfully scheduled on 2 days
+        return 2;
     }
 
-    /**
-     * Schedules course as one block (only for 4-hour courses if 2-day fails)
-     * Only checks conflicts WITHIN the same schedule
-     */
     private int scheduleAsOneBlockWithinSchedule(int scheduleId, Course course, int professorId,
             List<String> days, List<Room> rooms) throws SQLException {
         int totalHours = course.getTotalHoursPerWeek();
         List<String> daysByLoad = sortDaysByLoad(scheduleId, course.semester, days);
+        List<Room> roomsByLoad = orderRoomsByLoad(scheduleId, rooms);
 
         for (String day : daysByLoad) {
             if (wouldExceedDailyCap(scheduleId, course.semester, day, totalHours)) {
-                continue; // ta godina/semestar bi tog dana prešla 6h - probaj drugi dan
+                continue;
             }
-            for (Room room : rooms) {
+            for (Room room : roomsByLoad) {
                 for (int hour = 8; hour <= 17 - totalHours; hour++) {
                     LocalTime startTime = LocalTime.of(hour, 0);
                     LocalTime endTime = startTime.plusHours(totalHours);
@@ -3340,10 +2999,9 @@ public class EventValidationService {
                     if (!hasConflictInSchedule(scheduleId, day, room.idRoom, professorId, startTime, endTime,
                             course.semester)
                             && !isRoomOccupiedExternally(room.idRoom, day, startTime, endTime)) {
-                        // Save each hour separately
+
                         LocalTime currentTime = startTime;
 
-                        // Lectures
                         for (int i = 0; i < course.lecturesPerWeek; i++) {
                             LocalDateTime startsAt = convertDayToDate(day, currentTime);
                             LocalDateTime endsAt = startsAt.plusHours(1);
@@ -3354,7 +3012,6 @@ public class EventValidationService {
                             currentTime = currentTime.plusHours(1);
                         }
 
-                        // Exercises
                         for (int i = 0; i < course.exercisesPerWeek; i++) {
                             LocalDateTime startsAt = convertDayToDate(day, currentTime);
                             LocalDateTime endsAt = startsAt.plusHours(1);
@@ -3365,7 +3022,6 @@ public class EventValidationService {
                             currentTime = currentTime.plusHours(1);
                         }
 
-                        // Labs
                         for (int i = 0; i < course.labsPerWeek; i++) {
                             LocalDateTime startsAt = convertDayToDate(day, currentTime);
                             LocalDateTime endsAt = startsAt.plusHours(1);
@@ -3376,7 +3032,7 @@ public class EventValidationService {
                             currentTime = currentTime.plusHours(1);
                         }
 
-                        return 1; // Successfully scheduled as 1 block
+                        return 1;
                     }
                 }
             }
@@ -3385,23 +3041,16 @@ public class EventValidationService {
         return 0;
     }
 
-    /**
-     * Checks for conflicts ONLY within the same schedule
-     * Does NOT check against events in other schedules
-     * Also checks for semester conflicts (two courses from the same semester at the
-     * same time)
-     */
     private boolean hasConflictInSchedule(int scheduleId, String day, int roomId, int professorId,
             LocalTime startTime, LocalTime endTime, int courseSemester) {
         List<AcademicEvent> scheduleEvents = eventsByScheduleIdThisRun.getOrDefault(scheduleId, Collections.emptyList());
         for (AcademicEvent event : scheduleEvents) {
-            // Check day match
+
             boolean dayMatch = (day != null && event.day != null && event.day.equals(day));
             if (!dayMatch) {
                 continue;
             }
 
-            // Check time overlap first
             boolean timeOverlap = false;
             if (startTime != null && endTime != null && event.startTime != null && event.endTime != null) {
                 timeOverlap = startTime.isBefore(event.endTime) && endTime.isAfter(event.startTime);
@@ -3411,125 +3060,22 @@ public class EventValidationService {
                 continue;
             }
 
-            // Check room conflict (roomId <= 0 znači "nije potrebna sala", npr. onlajn predmet -
-            // takav termin nikad ne "zauzima" niti sukobljava salu)
             if (roomId > 0 && event.idRoom == roomId) {
-                return true; // Room conflict
+                return true;
             }
 
-            // Check professor conflict
             if (event.idProfessor == professorId) {
-                return true; // Professor conflict
+                return true;
             }
 
-            // Check semester conflict - courses from the same semester cannot overlap
             Course eventCourse = courses.get(event.idCourse);
             if (eventCourse != null && eventCourse.semester == courseSemester) {
-                return true; // Semester conflict - students can't attend both
+                return true;
             }
         }
 
-        return false; // No conflict
+        return false;
     }
-
-    // Ne znam od kad je ovo ovjde, izgleda lose, al za svaki slucaj ga necu brisati.
-    
-    // // Overloaded method for backward compatibility (without semester check)
-    // private boolean hasConflictInSchedule(int scheduleId, String day, int roomId, int professorId,
-    //         LocalTime startTime, LocalTime endTime) {
-    //     return hasConflictInSchedule(scheduleId, day, roomId, professorId, startTime, endTime, -1);
-    // }
-
-    // private boolean hasConflictForDateInSchedule(int scheduleId, LocalDate date, int roomId, int professorId,
-    //                                              LocalTime startTime, LocalTime endTime, int courseSemester) {
-    //     for (AcademicEvent event : academicEvents.values()) {
-    //         if (event.scheduleId != scheduleId) {
-    //             continue;
-    //         }
-
-    //         // Check timing conflict
-    //         boolean timeOverlap = false;
-    //         if (startTime != null && endTime != null && event.startTime != null && event.endTime != null) {
-    //             timeOverlap = startTime.isBefore(event.endTime) && endTime.isAfter(event.startTime);
-    //         }
-    //         if (!timeOverlap) continue;
-
-    //         // Check date/day match
-    //         boolean conflictMatch = false;
-            
-    //         // If event is date-specific
-    //         if (event.date != null) {
-    //             if (event.date.equals(date)) {
-    //                 conflictMatch = true;
-    //             }
-    //         } 
-    //         // If event is recurring (no date, just day)
-    //         else if (event.day != null) {
-    //              DayOfWeek eventDow = parseDayOfWeek(event.day);
-    //              if (eventDow == date.getDayOfWeek()) {
-    //                  conflictMatch = true;
-    //              }
-    //         }
-
-    //         if (conflictMatch) {
-    //             if (event.idRoom == roomId) return true;
-    //             if (event.idProfessor == professorId) return true;
-                
-    //             // Check semester conflict
-    //             Course eventCourse = courses.get(event.idCourse);
-    //             if (eventCourse != null && eventCourse.semester == courseSemester) {
-    //                 return true;
-    //             }
-    //         }
-    //     }
-    //     return false;
-    // }
-
-    // private void addColloquiumToSchedule(int scheduleId, int courseId, int roomId, int professorId, 
-    //                                     LocalDate date, LocalTime startTime, LocalTime endTime, String type) throws SQLException {
-    //     String insert = "INSERT INTO academic_event (course_id, created_by_professor, type_enum, " +
-    //             "starts_at, ends_at, room_id, is_published, locked_by_admin, schedule_id, day) " +
-    //             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-        
-    //     try (PreparedStatement pstmt = conn.prepareStatement(insert, Statement.RETURN_GENERATED_KEYS)) {
-    //         LocalDateTime startsAt = LocalDateTime.of(date, startTime);
-    //         LocalDateTime endsAt = LocalDateTime.of(date, endTime);
-            
-    //         String dayName = getCroatianDayName(date.getDayOfWeek());
-
-    //         pstmt.setInt(1, courseId);
-    //         pstmt.setLong(2, professorId);
-    //         pstmt.setString(3, type);
-    //         pstmt.setTimestamp(4, Timestamp.valueOf(startsAt));
-    //         pstmt.setTimestamp(5, Timestamp.valueOf(endsAt));
-    //         pstmt.setInt(6, roomId);
-    //         pstmt.setBoolean(7, true);
-    //         pstmt.setBoolean(8, false);
-    //         pstmt.setInt(9, scheduleId);
-    //         pstmt.setString(10, dayName);
-    //         pstmt.executeUpdate();
-            
-    //         try (ResultSet rs = pstmt.getGeneratedKeys()) {
-    //             if (rs.next()) {
-    //                 int id = rs.getInt(1);
-    //                 AcademicEvent newEvent = new AcademicEvent();
-    //                 newEvent.idAcademicEvent = id;
-    //                 newEvent.idCourse = courseId;
-    //                 newEvent.idRoom = roomId;
-    //                 newEvent.idProfessor = professorId;
-    //                 newEvent.typeEnum = type;
-    //                 newEvent.date = date;
-    //                 newEvent.day = dayName;
-    //                 newEvent.startTime = startTime;
-    //                 newEvent.endTime = endTime;
-    //                 newEvent.startsAt = startsAt;
-    //                 newEvent.endsAt = endsAt;
-    //                 newEvent.scheduleId = scheduleId;
-    //                 academicEvents.put(newEvent.idAcademicEvent, newEvent);
-    //             }
-    //         }
-    //     }
-    // }
 
     private String getCroatianDayName(DayOfWeek dow) {
         switch (dow) {
@@ -3543,125 +3089,28 @@ public class EventValidationService {
             default: return "ponedeljak";
         }
     }
-    
-    
 
-    // private void generateColloquiums(int scheduleId, List<FailedCourse> failedList) {
-    //     System.out.println("Phase 4: Scheduling EXAMS/COLLOQUIUMS...");
-    //     System.out.println("Academic Year Check: Winter=" + winterStart + ", Summer=" + summerStart);
-        
-    //     if (winterStart == null && summerStart == null) {
-    //         System.out.println("Skipping colloquiums: Semester dates not defined. Please define an active Academic Year in Admin Panel.");
-    //         return;
-    //     }
-
-    //     // Use larger rooms for exams
-    //     List<Room> examRooms = getSuitableRooms(false, 40); 
-    //     if (examRooms.isEmpty()) examRooms = getSuitableRooms(false, 20); // Fallback
-
-    //     int colloquiumsScheduled = 0;
-
-    //     for (Course course : courses.values()) {
-    //         // Determine active semester start
-    //         // Odd semesters = Winter, Even = Summer
-    //         LocalDate semStart = (course.semester % 2 != 0) ? winterStart : summerStart;
-            
-    //         if (semStart == null) {
-    //             // System.out.println("Skipping course " + course.code + ": No start date for semester " + course.semester);
-    //             continue;
-    //         }
-
-    //         try {
-    //             int profId = findLectureProfessor(course.idCourse);
-    //             if (profId == 0) {
-    //                  // System.out.println("Skipping course " + course.code + ": No professor assigned.");
-    //                  continue; 
-    //             }
-
-    //             // Schedule Colloquium 1
-    //             if (course.colloquium1Week != null && course.colloquium1Week > 0) {
-    //                  boolean success = scheduleColloquium(scheduleId, course, 1, course.colloquium1Week, semStart, profId, examRooms, failedList);
-    //                  if (success) colloquiumsScheduled++;
-    //             } else {
-    //                 // System.out.println("Course " + course.code + " has no Colloquium 1 week set.");
-    //             }
-
-    //             // Schedule Colloquium 2
-    //             if (course.colloquium2Week != null && course.colloquium2Week > 0) {
-    //                  boolean success = scheduleColloquium(scheduleId, course, 2, course.colloquium2Week, semStart, profId, examRooms, failedList);
-    //                  if (success) colloquiumsScheduled++;
-    //             }
-
-    //         } catch(Exception e) {
-    //             System.out.println("Error scheduling colloquiums for course " + course.idCourse + ": " + e.getMessage());
-    //         }
-    //     }
-    //     System.out.println("Total Colloquiums Scheduled: " + colloquiumsScheduled);
-    // // }
-
-    // private boolean scheduleColloquium(int scheduleId, Course course, int colNum, int week, LocalDate semStart, 
-    //                                int profId, List<Room> rooms, List<FailedCourse> failedList) throws SQLException {
-    //     // Calculate week start
-    //     LocalDate weekStartDate = semStart.plusWeeks(week - 1);
-    //     // Try Saturday of that week
-    //     LocalDate targetDate = weekStartDate.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY));
-        
-    //     // Check if date is a holiday
-    //     for (Holiday holiday : holidays) {
-    //         if (holiday.date.equals(targetDate)) {
-    //              System.out.println("Skipping colloquium for " + course.name + " on " + targetDate + " due to holiday: " + holiday.name);
-    //              return false;
-    //         }
-    //     }
-
-    //     // Times to try
-    //     LocalTime[] starts = { LocalTime.of(9, 0), LocalTime.of(12, 0), LocalTime.of(15, 0), LocalTime.of(8,0), LocalTime.of(16,0) };
-    //     boolean scheduled = false;
-
-    //     for (LocalTime start : starts) {
-    //         LocalTime end = start.plusHours(3); // 3 hours duration
-            
-    //         for (Room room : rooms) {
-    //             if (!hasConflictForDateInSchedule(scheduleId, targetDate, room.idRoom, profId, start, end, course.semester)) {
-    //                 addColloquiumToSchedule(scheduleId, course.idCourse, room.idRoom, profId, 
-    //                                       targetDate, start, end, "COLLOQUIUM"); 
-    //                 scheduled = true;
-    //                 break;
-    //             }
-    //         }
-    //         if (scheduled) break;
-    //     }
-        
-    //     if (!scheduled) {
-    //          System.out.println("Failed to schedule Colloquium " + colNum + " for Course " + course.name + " (" + course.code + ") Week " + week + " at " + targetDate);
-    //     }
-    //     return scheduled;
-    // }
 }
 
-
-//region Classes
 class Course {
     public int idCourse;
     public String name;
     public int semester;
     public String code;
-    public int lecturesPerWeek; // broj sati predavanja (P)
-    public int exercisesPerWeek; // broj sati vježbi (V)
-    public int labsPerWeek; // broj sati laboratorijskih vježbi (L)
+    public int lecturesPerWeek;
+    public int exercisesPerWeek;
+    public int labsPerWeek;
     public boolean isOnline;
-    public boolean requiresComputerLab; // zahtijeva rač. salu nezavisno od labsPerWeek
-    public Integer expectedStudents; // očekivan broj studenata (poredi se sa kapacitetom sale)
-    public int parallelGroups = 1; // broj paralelnih grupa u isto vrijeme (1 = jedna grupa)
+    public boolean requiresComputerLab;
+    public Integer expectedStudents;
+    public int parallelGroups = 1;
     public Integer colloquium1Week;
     public Integer colloquium2Week;
 
-    // Vraća ukupan broj sati sedmično (P+V+L)
     public int getTotalHoursPerWeek() {
         return lecturesPerWeek + exercisesPerWeek + labsPerWeek;
     }
 
-    // Da li zahtijeva dijeljenje na 2 dana (> 4 sata)
     public boolean requiresSplit() {
         return getTotalHoursPerWeek() > 4;
     }
@@ -3682,7 +3131,6 @@ class Room {
     public boolean isActive;
 }
 
-/** Jedan ručno unešeni termin zauzetosti sale (npr. od strane drugog fakulteta). */
 class RoomOccupancySlot {
     public int roomId;
     public String day;
@@ -3724,8 +3172,6 @@ class CoursePriority {
     public double priority = 0.5;
 }
 
-// Popravljene greske: day >> weekday
-
 class ScheduleResult {
     public int scheduleId;
     public int successfulCourses;
@@ -3734,7 +3180,7 @@ class ScheduleResult {
     public String message;
     public boolean success;
     public long timestamp;
-    
+
     public ScheduleResult() {
         this.failedCoursesList = new ArrayList<>();
         this.timestamp = System.currentTimeMillis();
@@ -3746,7 +3192,7 @@ class FailedCourse {
     public String courseName;
     public String reason;
     public int semester;
-    
+
     public FailedCourse(int courseId, String courseName, String reason, int semester) {
         this.courseId = courseId;
         this.courseName = courseName;
@@ -3755,4 +3201,3 @@ class FailedCourse {
     }
 }
 
-//endregion

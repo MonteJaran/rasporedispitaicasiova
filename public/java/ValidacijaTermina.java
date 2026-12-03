@@ -10,13 +10,6 @@ public class ValidacijaTermina {
 
         String akcija = args[0];
 
-        // Posebno obrađeno PRIJE konstruisanja EventValidationService: taj konstruktor
-        // eager-loaduje CIJELU bazu (sve academic_event redove - 15000+ i raste sa svakim
-        // generisanjem rasporeda, sve courses/rooms/professors/holidays), a ColloquiumService
-        // tu instancu uopšte ne koristi - otvara sopstvenu, mnogo jeftiniju konekciju. Taj
-        // nepotrebni eager-load je ono što je 'Generiši kolokvijume' činilo dovoljno sporim
-        // da Render-ov proxy prekine konekciju sa HTTP 520 prije nego što Java stigne da
-        // odgovori.
         if (akcija.equals("generisiKolokvijume")) {
             ColloquiumService colService = new ColloquiumService();
             String rezultat = colService.generateColloquiums();

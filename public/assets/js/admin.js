@@ -1,8 +1,5 @@
-/**
- * Admin panel JavaScript functions
- */
 
-// Toggle form visibility
+
 function toggleForm(formId) {
     console.log('Toggling form:', formId);
     const form = document.getElementById(formId);
@@ -17,7 +14,6 @@ function toggleForm(formId) {
     }
 }
 
-// Confirm deletion of an entity (professor, course, room)
 function confirmDelete(formId, entityName) {
     console.log('Confirming deletion of', entityName, 'with form ID:', formId);
     if (confirm(`Da li ste sigurni da želite deaktivirati ovaj ${entityName}?`)) {
@@ -36,7 +32,6 @@ function confirmDelete(formId, entityName) {
     return false;
 }
 
-// Confirm deletion of an event
 function confirmDeleteEvent(formId) {
     console.log('Confirming event deletion with form ID:', formId);
     if (confirm("Da li ste sigurni da želite obrisati ovaj događaj?")) {
@@ -55,45 +50,35 @@ function confirmDeleteEvent(formId) {
     return false;
 }
 
-// Manual form submission helper
 function submitDeleteForm(id, action, entityType) {
     console.log('Manual submission for', entityType, 'ID:', id);
 
-    // Create a form dynamically
     const form = document.createElement('form');
     form.method = 'post';
-    form.action = window.location.href; // Submit to current URL
+    form.action = window.location.href;
 
-    // Add action field
     const actionField = document.createElement('input');
     actionField.type = 'hidden';
     actionField.name = 'action';
     actionField.value = action;
     form.appendChild(actionField);
 
-    // Add ID field
     const idField = document.createElement('input');
     idField.type = 'hidden';
     idField.name = 'id';
     idField.value = id;
     form.appendChild(idField);
 
-    // Add form to document, submit it, and remove it
     document.body.appendChild(form);
     form.submit();
     document.body.removeChild(form);
 }
 
-// Helper: normalize various server datetime strings into a value
-// accepted by <input type="datetime-local"> ("YYYY-MM-DDTHH:MM").
-// Accepts examples: "2025-11-29 14:30:00", "2025-11-29T14:30:00", timestamp strings.
 function toDatetimeLocal(raw) {
     if (!raw) return '';
     try {
-        // If it's a pure number (timestamp seconds or ms)
         if (/^\d+$/.test(String(raw).trim())) {
             let n = Number(raw);
-            // Heuristic: if seconds (10 digits) convert to ms
             if (n < 1e12) n = n * 1000;
             const d = new Date(n);
             if (!isNaN(d.getTime())) {
@@ -106,18 +91,14 @@ function toDatetimeLocal(raw) {
             }
         }
 
-        // Normalize space to 'T' for MySQL-like strings
         let s = String(raw).trim().replace(/^\s+|\s+$/g, '');
         s = s.replace(' ', 'T');
 
-        // Try to parse common pattern YYYY-MM-DDTHH:MM(:SS)?
         const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/);
         if (m) {
-            // Return without seconds (datetime-local usually prefers minute precision)
             return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}`;
         }
 
-        // Fallback: let Date parse it, then format components in local timezone
         const d = new Date(s);
         if (!isNaN(d.getTime())) {
             const yyyy = d.getFullYear();
@@ -128,22 +109,17 @@ function toDatetimeLocal(raw) {
             return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
         }
     } catch (e) {
-        // ignore and fall through
     }
     return '';
 }
 
-// Handle online event toggle
 document.addEventListener('DOMContentLoaded', function() {
     console.log('Admin JS loaded');
 
-    // Check forms on page load
     const deleteForms = document.querySelectorAll('form[id^="delete-"]');
     console.debug('Found', deleteForms.length, 'delete forms');
 
-    // Add direct submit handler for all delete forms
     deleteForms.forEach(form => {
-        // Try to log a concise identifier: prefer form.id, fallback to hidden input[name="id"] value
         let fid = form.id || '';
         try {
             if (!fid) {
@@ -151,17 +127,14 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (idInput && idInput.value) fid = idInput.value;
             }
         } catch (e) {
-            // ignore
         }
         console.debug('Found delete form id:', fid || '[no id]');
 
-        // Ensure the form has the proper action
         if (!form.action) {
             form.action = window.location.href;
         }
     });
 
-    // Check if is_online checkbox exists on the page
     const isOnlineCheckbox = document.getElementById('is_online');
     if (isOnlineCheckbox) {
         console.log('Found online event checkbox');
@@ -173,7 +146,6 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // Create edit modal container once
     if (!document.getElementById('admin-edit-modal')) {
         const modal = document.createElement('div');
         modal.id = 'admin-edit-modal';
@@ -185,30 +157,25 @@ document.addEventListener('DOMContentLoaded', function() {
             '</div></div>';
         document.body.appendChild(modal);
 
-        // Close handler
         modal.querySelector('#aem-close').addEventListener('click', () => {
             modal.style.display = 'none';
         });
-        // close when clicking overlay outside dialog
         modal.querySelector('.aem-overlay').addEventListener('click', (ev) => {
             if (ev.target.classList.contains('aem-overlay')) modal.style.display = 'none';
         });
     }
 
-    // Edit button click delegation
     document.body.addEventListener('click', function(e) {
-        // Only handle elements that have data-entity attribute
         const btn = e.target.closest('.edit-button[data-entity]');
-        if (!btn) return; // ignore other buttons that share the class but aren't editor triggers
+        if (!btn) return;
         e.preventDefault();
 
         const entity = btn.dataset.entity;
-        // get raw dataset attributes
         const attrs = {};
         for (let i = 0; i < btn.attributes.length; i++) {
             const at = btn.attributes[i];
             if (at.name.startsWith('data-')) {
-                const key = at.name.slice(5); // remove data-
+                const key = at.name.slice(5);
                 attrs[key] = at.value;
             }
         }
@@ -217,14 +184,9 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 
-/**
- * Build and open edit modal for supported entities
- * Supported: profesor, predmet, sala
- */
 function openEditModal(entity, data) {
     const modal = document.getElementById('admin-edit-modal');
     const content = modal.querySelector('#aem-content');
-    // map entity to server action and id field
     const map = {
         'profesor': { action: 'update_profesor', idField: 'profesor_id', title: 'Uredi profesora' },
         'predmet': { action: 'update_predmet', idField: 'course_id', title: 'Uredi predmet' },
@@ -232,21 +194,18 @@ function openEditModal(entity, data) {
         'dogadjaj': { action: 'update_dogadjaj', idField: 'dogadjaj_id', title: 'Uredi događaj' }
     };
 
-    // If button provided a JSON payload in data-payload, parse it into data object
     if (data.payload) {
         try {
             const parsed = JSON.parse(data.payload);
-            // merge parsed fields into data (do not overwrite existing simple attrs)
             for (const k in parsed) {
                 if (!(k in data)) data[k] = parsed[k];
-                else data[k] = parsed[k]; // prefer parsed value
+                else data[k] = parsed[k];
             }
         } catch (e) {
             console.warn('Failed to parse data-payload JSON', e);
         }
     }
 
-    // allow editing user accounts
     map['account'] = { action: 'update_account', idField: 'account_id', title: 'Uredi nalog' };
     map['academic_year'] = { action: 'update_academic_year', idField: 'year_id', title: 'Uredi akademsku godinu' };
 
@@ -257,50 +216,40 @@ function openEditModal(entity, data) {
 
     const cfg = map[entity];
 
-    // build form element
     const form = document.createElement('form');
     form.method = 'post';
     form.action = window.location.href;
 
-    // action hidden
     const actionInput = document.createElement('input');
     actionInput.type = 'hidden';
     actionInput.name = 'action';
     actionInput.value = cfg.action;
     form.appendChild(actionInput);
 
-    // id hidden
     const idInput = document.createElement('input');
     idInput.type = 'hidden';
     idInput.name = cfg.idField;
-    // robust id lookup: allow id, snake_case, camelCase and common variants
     let idVal = '';
     if (data.id) idVal = data.id;
     else if (data[cfg.idField]) idVal = data[cfg.idField];
     else {
-        // try camelCase variant of cfg.idField
         const camel = cfg.idField.replace(/_([a-z])/g, (m,p)=>p.toUpperCase());
         if (data[camel]) idVal = data[camel];
-        // common fallbacks
         else if (data.course_id) idVal = data.course_id;
         else if (data.courseId) idVal = data.courseId;
     }
     idInput.value = idVal || '';
     form.appendChild(idInput);
 
-    // title
     const h = document.createElement('h3');
     h.textContent = cfg.title;
     form.appendChild(h);
 
-    // build fields per entity
     if (entity === 'profesor') {
-        // full_name
         const lblName = document.createElement('label'); lblName.textContent = 'Ime i prezime:';
         const inpName = document.createElement('input'); inpName.type = 'text'; inpName.name = 'full_name'; inpName.required = true; inpName.value = data.full_name || '';
         form.appendChild(lblName); form.appendChild(inpName);
 
-        // email
         const lblEmail = document.createElement('label'); lblEmail.textContent = 'Email:';
         const inpEmail = document.createElement('input'); inpEmail.type = 'email'; inpEmail.name = 'email'; inpEmail.required = true; inpEmail.value = data.email || '';
         form.appendChild(lblEmail); form.appendChild(inpEmail);
@@ -319,7 +268,6 @@ function openEditModal(entity, data) {
         const inpSummer = document.createElement('input'); inpSummer.type = 'date'; inpSummer.name = 'summer_semester_start'; inpSummer.required = true; inpSummer.value = data.summer_semester_start || '';
         form.appendChild(lblSummer); form.appendChild(inpSummer);
 
-        // Active status checkbox
         const cbRow = document.createElement('div'); cbRow.className = 'checkbox-row';
         const inpActive = document.createElement('input'); inpActive.type = 'checkbox'; inpActive.name = 'is_active'; 
         inpActive.checked = (data.is_active === 'true' || data.is_active === true || data.is_active === '1');
@@ -361,7 +309,6 @@ function openEditModal(entity, data) {
         const inpParallel = document.createElement('input'); inpParallel.type = 'number'; inpParallel.name = 'parallel_groups'; inpParallel.min = 1; inpParallel.step = 1; inpParallel.value = data.parallel_groups || 1;
         form.appendChild(lblParallel); form.appendChild(inpParallel);
 
-        // checkbox row for proper alignment
         const cbRow = document.createElement('div'); cbRow.className = 'checkbox-row';
         const inpOptional = document.createElement('input'); inpOptional.type = 'checkbox'; inpOptional.name = 'is_optional'; inpOptional.checked = (data.is_optional === '1' || data.is_optional === 'true' || data.is_optional === 'on');
         const txt = document.createTextNode(' Izborni predmet');
@@ -380,7 +327,6 @@ function openEditModal(entity, data) {
         cbRowLab.appendChild(inpReqLab); cbRowLab.appendChild(txtReqLab);
         form.appendChild(cbRowLab);
 
-        // --- PROFESSOR MANAGEMENT SECTION ---
         const profSection = document.createElement('div');
         profSection.style.marginTop = '15px';
         profSection.style.borderTop = '1px solid #444';
@@ -389,14 +335,11 @@ function openEditModal(entity, data) {
         const hProf = document.createElement('h4'); hProf.textContent = 'Predavači'; hProf.style.marginBottom = '10px';
         profSection.appendChild(hProf);
 
-        // Hidden input for submission
         const paInput = document.createElement('input'); 
         paInput.type = 'hidden'; 
         paInput.name = 'prof_assignments';
         form.appendChild(paInput);
 
-        // State for assignments
-        // data.professors might be a JSON string or an object depending on how it was passed
         let currentAssignments = [];
         try {
             if (typeof data.professors === 'string') {
@@ -408,14 +351,12 @@ function openEditModal(entity, data) {
             }
         } catch(e) { console.error('Error parsing professors', e); }
 
-        // Container for list
         const listContainer = document.createElement('div');
         listContainer.className = 'prof-list';
         listContainer.style.marginBottom = '10px';
         profSection.appendChild(listContainer);
 
         function updateHiddenInput() {
-            // Map to format expected by backend: {professor_id: id, is_assistant: 0/1}
             const payload = currentAssignments.map(a => ({
                 professor_id: a.id || a.professor_id, 
                 is_assistant: a.is_assistant ? 1 : 0
@@ -435,8 +376,6 @@ function openEditModal(entity, data) {
                 row.style.marginBottom = '5px';
                 row.style.borderRadius = '4px';
 
-                // We might only have ID if added manually, or full obj if from DB.
-                // Try to find name from window.adminData.professors if missing
                 let name = p.name || p.full_name;
                 if (!name && window.adminData && window.adminData.professors) {
                     const found = window.adminData.professors.find(x => x.id == (p.id || p.professor_id));
@@ -471,28 +410,24 @@ function openEditModal(entity, data) {
 
         form.appendChild(profSection);
 
-        // Helper text (backend validation rules)
         const ruleText = document.createElement('p');
         ruleText.style.fontSize = '12px';
         ruleText.style.color = '#888';
         ruleText.style.marginTop = '5px';
         form.appendChild(ruleText);
 
-        renderList(); // Initial render
+        renderList();
     }
 
     if (entity === 'dogadjaj') {
-        // course_id
         const lblCourse = document.createElement('label'); lblCourse.textContent = 'Predmet (ID):';
         const inpCourse = document.createElement('input'); inpCourse.type = 'number'; inpCourse.name = 'course_id'; inpCourse.required = true; inpCourse.value = data.course_id || data.courseId || '';
         form.appendChild(lblCourse); form.appendChild(inpCourse);
 
-        // professor id
         const lblProf = document.createElement('label'); lblProf.textContent = 'Profesor (ID):';
         const inpProf = document.createElement('input'); inpProf.type = 'number'; inpProf.name = 'professor_id'; inpProf.required = true; inpProf.value = data.professor_id || data.professorId || '';
         form.appendChild(lblProf); form.appendChild(inpProf);
 
-        // type select
         const lblType = document.createElement('label'); lblType.textContent = 'Tip događaja:';
         const selType = document.createElement('select'); selType.name = 'type';
         const optExam = document.createElement('option'); optExam.value = 'EXAM'; optExam.textContent = 'Ispit';
@@ -501,7 +436,6 @@ function openEditModal(entity, data) {
         if ((data.type || data.type_enum) === 'COLLOQUIUM') selType.value = 'COLLOQUIUM'; else selType.value = 'EXAM';
         form.appendChild(lblType); form.appendChild(selType);
 
-        // starts_at / ends_at
         const lblStart = document.createElement('label'); lblStart.textContent = 'Početak:';
         const inpStart = document.createElement('input'); inpStart.type = 'datetime-local'; inpStart.name = 'starts_at'; inpStart.value = toDatetimeLocal(data.starts_at || data.startsAt || '');
         form.appendChild(lblStart); form.appendChild(inpStart);
@@ -510,29 +444,24 @@ function openEditModal(entity, data) {
         const inpEnd = document.createElement('input'); inpEnd.type = 'datetime-local'; inpEnd.name = 'ends_at'; inpEnd.value = toDatetimeLocal(data.ends_at || data.endsAt || '');
         form.appendChild(lblEnd); form.appendChild(inpEnd);
 
-        // is_online
         const cbOnline = document.createElement('div'); cbOnline.className = 'checkbox-row';
         const inpOnline = document.createElement('input'); inpOnline.type = 'checkbox'; inpOnline.name = 'is_online'; inpOnline.checked = (data.is_online === '1' || data.is_online === 'true' || data.is_online === 'on');
         cbOnline.appendChild(inpOnline); cbOnline.appendChild(document.createTextNode(' Online događaj'));
         form.appendChild(cbOnline);
 
-        // room_id
         const lblRoom = document.createElement('label'); lblRoom.textContent = 'Sala (ID):';
         const inpRoom = document.createElement('input'); inpRoom.type = 'number'; inpRoom.name = 'room_id'; inpRoom.value = data.room_id || data.roomId || '';
         form.appendChild(lblRoom); form.appendChild(inpRoom);
 
-        // notes
         const lblNotes = document.createElement('label'); lblNotes.textContent = 'Napomene:';
         const taNotes = document.createElement('textarea'); taNotes.name = 'notes'; taNotes.rows = 3; taNotes.value = data.notes || '';
         form.appendChild(lblNotes); form.appendChild(taNotes);
 
-        // is_published
         const cbPub = document.createElement('div'); cbPub.className = 'checkbox-row';
         const inpPub = document.createElement('input'); inpPub.type = 'checkbox'; inpPub.name = 'is_published'; inpPub.checked = (data.is_published === '1' || data.is_published === 'true' || data.is_published === 'on');
         cbPub.appendChild(inpPub); cbPub.appendChild(document.createTextNode(' Objavljeno'));
         form.appendChild(cbPub);
 
-        // include event_professor_id if provided by data
         if (data.event_professor_id) {
             const ep = document.createElement('input'); ep.type = 'hidden'; ep.name = 'event_professor_id'; ep.value = data.event_professor_id; form.appendChild(ep);
         }
@@ -557,25 +486,16 @@ function openEditModal(entity, data) {
         form.appendChild(lblFaculty); form.appendChild(inpFaculty);
     }
 
-    // account editing form
     if (entity === 'account') {
-        // username
         const lblUser = document.createElement('label'); lblUser.textContent = 'Korisničko ime:';
         const inpUser = document.createElement('input'); inpUser.type = 'text'; inpUser.name = 'username'; inpUser.required = true; inpUser.value = data.username || '';
         form.appendChild(lblUser); form.appendChild(inpUser);
 
-        // password (removed as per request)
-        // const lblPass = document.createElement('label'); lblPass.textContent = 'Lozinka (ostavite prazno da ne mijenjate):';
-        // const inpPass = document.createElement('input'); inpPass.type = 'password'; inpPass.name = 'password'; inpPass.value = '';
-        // form.appendChild(lblPass); form.appendChild(inpPass);
-
-        // role
         const lblRole = document.createElement('label'); lblRole.textContent = 'Uloga:';
         const selRole = document.createElement('select'); selRole.name = 'role';
         ['ADMIN','PROFESSOR'].forEach(r => { const o = document.createElement('option'); o.value = r; o.textContent = r; if ((data.role || data.role_enum) === r) o.selected = true; selRole.appendChild(o); });
         form.appendChild(lblRole); form.appendChild(selRole);
 
-        // professor link
         const lblProf = document.createElement('label'); lblProf.textContent = 'Povezan profesor (opcionalno):';
         const selProf = document.createElement('select'); selProf.name = 'professor_id';
         const optNone = document.createElement('option'); optNone.value = ''; optNone.textContent = '-- Nema --'; selProf.appendChild(optNone);
@@ -591,20 +511,15 @@ function openEditModal(entity, data) {
         }
         form.appendChild(lblProf); form.appendChild(selProf);
 
-        // is_active checkbox
         const cbAct = document.createElement('div'); cbAct.className = 'checkbox-row';
         const inpAct = document.createElement('input'); inpAct.type = 'checkbox'; inpAct.name = 'is_active'; inpAct.checked = (data.is_active === '1' || data.is_active === 'true' || data.is_active === 1 || data.is_active === true);
         cbAct.appendChild(inpAct); cbAct.appendChild(document.createTextNode(' Aktivan'));
         form.appendChild(cbAct);
     }
 
-    // submit
     const submit = document.createElement('button'); submit.type = 'submit'; submit.textContent = 'Sačuvaj izmjene'; submit.className = 'action-button save-button';
     form.appendChild(submit);
 
-    // attach form submit: let normal POST happen
-
-    // render
     content.innerHTML = '';
     content.appendChild(form);
     modal.style.display = 'block';

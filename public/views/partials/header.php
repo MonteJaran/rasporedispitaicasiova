@@ -1,5 +1,4 @@
 <?php
-// Header partial: shows logo and nav based on session state
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
@@ -34,7 +33,6 @@ if ($loggedIn) {
 </header>
 
 <style>
-    /* ===== Shared Header Style (matches admin panel) ===== */
 
     .site-header {
         background: rgba(17, 24, 39, 0.52);
@@ -45,7 +43,6 @@ if ($loggedIn) {
         z-index: 50;
     }
 
-    /* inner wrapper */
     .header-inner {
         max-width: 1200px;
         margin: 0 auto;
@@ -55,7 +52,6 @@ if ($loggedIn) {
         justify-content: space-between;
     }
 
-    /* logo */
     .logo {
         display: flex;
         align-items: center;
@@ -75,7 +71,6 @@ if ($loggedIn) {
         letter-spacing: 0.3px;
     }
 
-    /* navigation */
     .site-header nav ul {
         list-style: none;
         margin: 0;
@@ -95,7 +90,6 @@ if ($loggedIn) {
         color: var(--accent);
     }
 
-    /* responsive */
     @media (max-width: 768px) {
         .header-inner {
             padding: 14px 20px;
