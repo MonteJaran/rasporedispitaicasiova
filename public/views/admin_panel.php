@@ -75,6 +75,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
 
         $stmt = $pdo->prepare("
             SELECT 
+                ae.id,
                 ae.schedule_id,
                 ae.day,
                 ae.starts_at,
@@ -93,7 +94,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
             LEFT JOIN professor p ON p.id = cp.professor_id
             WHERE ae.type_enum IN ('LECTURE', 'EXERCISE', 'LAB')
               AND ae.schedule_id IN (" . implode(',', array_fill(0, count($scheduleIds), '?')) . ")
-            GROUP BY ae.schedule_id, ae.day, ae.starts_at, ae.ends_at, c.name, r.code, c.semester, ae.type_enum, c.is_online
+            GROUP BY ae.id, ae.schedule_id, ae.day, ae.starts_at, ae.ends_at, c.name, r.code, c.semester, ae.type_enum, c.is_online
             ORDER BY ae.schedule_id, c.semester, ae.day, ae.starts_at
         ");
         $stmt->execute($scheduleIds);
@@ -117,11 +118,11 @@ if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
             }
 
             $data['schedules'][$schedId][$sem][] = [
+                'id' => (int)$row['id'],
                 'day' => dayNameToWeekdayNum($row['day']),
                 'start' => substr($row['starts_at'], 11, 5),
                 'end' => substr($row['ends_at'], 11, 5),
                 'course' => $row['coursename'],
-
                 'room' => $row['roomcode'],
                 'type' => $row['type_enum'],
                 'is_online' => (bool)$row['is_online'],
@@ -133,6 +134,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
         $examScheduleId = $scheduleIds[0] ?? 0;
         $examStmt = $pdo->prepare("
             SELECT 
+                ae.id,
                 ae.day,
                 ae.starts_at,
                 ae.ends_at,
@@ -154,6 +156,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
         $data['exams'] = [];
         foreach ($examRows as $row) {
             $data['exams'][] = [
+                'id' => (int)$row['id'],
                 'day' => dayNameToWeekdayNum($row['day']),
                 'start' => substr($row['starts_at'], 11, 5),
                 'end' => substr($row['ends_at'], 11, 5),
@@ -2216,9 +2219,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     echo "<div id='schedule-container' style='margin-top:20px; display:none'></div>";
 
-                    ?>
-
-                    <script src="../assets/vendor/sortablejs/Sortable.min.js"></script>
+                    ?><script src="../assets/vendor/sortablejs/Sortable.min.js"></script>
 
                     <script>
                         const days = ['Ponedjeljak', 'Utorak', 'Srijeda', 'Četvrtak', 'Petak'];
@@ -2237,6 +2238,144 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             const typeLine = typeLabel ? (typeLabel + (locationLabel ? (' (' + locationLabel + ')') : '')) : '';
                             return [ev.course, fallbackNameList, typeLine].filter(Boolean).join('<br>');
                         }
+
+                        async function sendDragDropUpdate(payload, revertCallback) {
+                            if (window.adminData && window.adminData.schedule_locked) {
+                                alert('Raspored je zaključan! Otključajte ga prije pomjeranja termina.');
+                                if (typeof revertCallback === 'function') revertCallback();
+                                return;
+                            }
+
+                            const statusDiv = document.getElementById('schedule-status');
+                            try {
+                                const res = await fetch('../api/move_schedule_event.php', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify(payload)
+                                });
+                                const result = await res.json();
+
+                                if (!result.success) {
+                                    alert(result.message || 'Nije moguće pomjeriti termin na ovu poziciju.');
+                                    if (typeof revertCallback === 'function') revertCallback();
+                                    return;
+                                }
+
+                                if (statusDiv) {
+                                    statusDiv.style.display = 'block';
+                                    statusDiv.innerHTML = `<p style="color: #22c55e; padding: 10px; background: rgba(34,197,94,0.1); border: 1px solid #22c55e; border-radius: 6px;">✓ ${result.message}</p>`;
+                                }
+                                console.log('Drag & Drop poslat:', result);
+                            } catch (err) {
+                                console.error('Greška pri slanju drag-and-drop izmjene:', err);
+                                alert('Greška pri povezivanju sa serverom.');
+                                if (typeof revertCallback === 'function') revertCallback();
+                            }
+                        }
+
+                        function enableTdSwap(tableEl, category = 'CLASS') {
+    const groupName = 'grid-' + category + '-' + Math.random().toString(36).slice(2, 8);
+    const rows = tableEl.querySelectorAll('tbody tr');
+
+    rows.forEach((tr) => {
+        new Sortable(tr, {
+            group: { name: groupName, pull: true, put: true },
+            animation: 150,
+            draggable: 'td:not(.no-drag)',
+            filter: '.no-drag',
+            preventOnFilter: true,
+            swap: true,
+            swapClass: 'td-swap-hl',
+            fallbackOnBody: true,
+            swapThreshold: 0.65,
+            invertSwap: true,
+            onMove: function (evt) {
+                // Ne dozvoli prevlačenje prazne ćelije, ali dozvoli spuštanje NA praznu ćeliju
+                if (!evt.dragged.classList.contains('has-event')) {
+                    return false;
+                }
+            },
+            onEnd: function (evt) {
+                const movedTd = evt.item;
+                const swappedTd = evt.swapItem || null;
+
+                if (!movedTd || !movedTd.classList.contains('has-event')) {
+                    return;
+                }
+                if (evt.from === evt.to && evt.oldIndex === evt.newIndex) {
+                    return;
+                }
+
+                const oldDay = parseInt(movedTd.dataset.day || '0', 10);
+                const oldStart = movedTd.dataset.start || '';
+                const oldEnd = movedTd.dataset.end || '';
+                const oldDate = movedTd.dataset.date || '';
+                const eventId = parseInt(movedTd.dataset.eventId || '0', 10);
+
+                const targetRow = evt.to;
+                const targetSlot = targetRow.dataset.slot || oldStart + '-' + oldEnd;
+                const [newStart, newEnd] = targetSlot.split('-');
+                const newDay = evt.newIndex;
+                const weekStart = tableEl.dataset.weekStart || '';
+
+                let newDate = '';
+                if (weekStart && newDay >= 1) {
+                    const base = new Date(weekStart + 'T00:00:00');
+                    base.setDate(base.getDate() + (newDay - 1));
+                    newDate = base.toISOString().slice(0, 10);
+                }
+
+                const targetEventId = (swappedTd && swappedTd.classList.contains('has-event'))
+                    ? parseInt(swappedTd.dataset.eventId || '0', 10)
+                    : 0;
+
+                movedTd.dataset.day = String(newDay);
+                movedTd.dataset.start = newStart;
+                movedTd.dataset.end = newEnd;
+                if (newDate) movedTd.dataset.date = newDate;
+
+                if (swappedTd) {
+                    swappedTd.dataset.day = String(oldDay);
+                    swappedTd.dataset.start = oldStart;
+                    swappedTd.dataset.end = oldEnd;
+                    if (oldDate) swappedTd.dataset.date = oldDate;
+                }
+
+                const payload = {
+                    category: category,
+                    event_id: eventId,
+                    target_event_id: targetEventId,
+                    schedule_id: parseInt(tableEl.dataset.scheduleId || '0', 10),
+                    semester: parseInt(tableEl.dataset.semester || '0', 10),
+                    old_day: oldDay,
+                    old_start: oldStart,
+                    old_end: oldEnd,
+                    old_date: oldDate,
+                    new_day: newDay,
+                    new_start: newStart,
+                    new_end: newEnd,
+                    new_date: newDate
+                };
+
+                sendDragDropUpdate(payload, () => {
+                    if (swappedTd) {
+                        const parentA = movedTd.parentNode;
+                        const nextA = movedTd.nextSibling;
+                        swappedTd.parentNode.insertBefore(movedTd, swappedTd);
+                        parentA.insertBefore(swappedTd, nextA);
+                    } else {
+                        const origCell = evt.from.children[evt.oldIndex];
+                        evt.from.insertBefore(movedTd, origCell || null);
+                    }
+                    movedTd.dataset.day = String(oldDay);
+                    movedTd.dataset.start = oldStart;
+                    movedTd.dataset.end = oldEnd;
+                    if (oldDate) movedTd.dataset.date = oldDate;
+                });
+            }
+        });
+    });
+}
 
                         function renderScheduleData(data) {
                             const statusDiv = document.getElementById('schedule-status');
@@ -2359,39 +2498,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 return group;
                             }
 
-                            function enableTdSwap(tableEl) {
-                                const rows = tableEl.querySelectorAll('tbody tr');
-                                rows.forEach((tr) => {
-                                    new Sortable(tr, {
-                                        group: {name: 'cells', pull: true, put: true},
-                                        animation: 150,
-                                        draggable: 'td',
-                                        filter: '.no-drag',
-                                        preventOnFilter: true,
-                                        swap: true,
-                                        swapClass: 'td-swap-hl',
-                                        fallbackOnBody: true,
-                                        swapThreshold: 0.65,
-                                        invertSwap: true
-                                    });
-                                });
-                            }
-
-                            function formatEventLabel(ev) {
-                                const typeMap = {
-                                    LECTURE: 'Predavanje',
-                                    EXERCISE: 'Vježbe',
-                                    LAB: 'Lab'
-                                };
-                                const typeLabel = typeMap[ev.type] || ev.type || '';
-                                const useAssistants = ev.type === 'EXERCISE' || ev.type === 'LAB';
-                                const nameList = useAssistants ? (ev.assistants || '') : (ev.professors || '');
-                                const fallbackNameList = (!nameList && ev.professors) ? ev.professors : nameList;
-                                const locationLabel = ev.is_online ? 'ONLINE' : (ev.room || '');
-                                const typeLine = typeLabel ? (typeLabel + (locationLabel ? (' (' + locationLabel + ')') : '')) : '';
-                                return [ev.course, fallbackNameList, typeLine].filter(Boolean).join('<br>');
-                            }
-
                             const MAX_DAILY_HOURS = 6;
                             function buildDailyHoursFooter(events) {
                                 const tfoot = document.createElement('tfoot');
@@ -2455,6 +2561,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 table.style.borderCollapse = 'collapse';
                                 table.className = 'schedule-table';
                                 table.setAttribute('data-semester', sem);
+                                table.dataset.scheduleId = scheduleIds[scheduleIdx] || 0;
 
                                 const thead = document.createElement('thead');
                                 const trHead = document.createElement('tr');
@@ -2475,6 +2582,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     if (!hasAnyEvent) return;
 
                                     const tr = document.createElement('tr');
+                                    tr.dataset.slot = slot;
                                     const tdTime = document.createElement('td');
                                     tdTime.textContent = slot;
                                     tdTime.classList.add('no-drag');
@@ -2482,8 +2590,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                     for (let d = 1; d <= 5; d++) {
                                         const td = document.createElement('td');
+                                        const [slotStart, slotEnd] = slot.split('-');
+                                        td.dataset.day = String(d);
+                                        td.dataset.start = slotStart;
+                                        td.dataset.end = slotEnd;
                                         const cellEvents = events.filter(ev => ev.day === d && (ev.start + '-' + ev.end) === slot);
                                         if (cellEvents.length > 0) {
+                                            td.classList.add('has-event');
+                                            td.style.cursor = 'grab';
+                                            td.dataset.eventId = String(cellEvents[0].id || 0);
                                             td.innerHTML = cellEvents.map(ev => formatEventLabel(ev)).join('<br>');
                                         }
                                         tr.appendChild(td);
@@ -2495,7 +2610,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 table.appendChild(tbody);
                                 table.appendChild(buildDailyHoursFooter(events));
                                 wrapper.appendChild(table);
-                                enableTdSwap(table);
+                                enableTdSwap(table, 'CLASS');
 
                                 const pdfBtn = document.createElement('button');
                                 pdfBtn.textContent = 'Sačuvaj kao PDF';
@@ -2561,8 +2676,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         btn.style.cursor = 'pointer';
                                     }
                                 });
-                            }, 0);
-
+                            }, 0)
+                            
                             lockBtn.addEventListener('click', async () => {
                                 let winterScheduleId, summerScheduleId;
                                 if (scheduleIds.length >= 2) {
@@ -3041,27 +3156,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                 controlsDiv.appendChild(createControlGroup('Ljetnji Semestri (2, 4, 6)', false));
 
-                                function enableTdSwap(tableEl) {
-                                    const rows = tableEl.querySelectorAll('tbody tr');
-
-                                    rows.forEach((tr) => {
-                                        new Sortable(tr, {
-                                            group: {name: 'cells', pull: true, put: true},
-                                            animation: 150,
-                                            draggable: 'td',
-
-                                            filter: '.no-drag',
-                                            preventOnFilter: true,
-
-                                            swap: true,
-                                            swapClass: 'td-swap-hl',
-
-                                            fallbackOnBody: true,
-                                            swapThreshold: 0.65,
-                                            invertSwap: true
-                                        });
-                                    });
-                                }
+                                
 
                                 const MAX_DAILY_HOURS = 6;
                                 function buildDailyHoursFooter(events) {
@@ -3089,7 +3184,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     return tfoot;
                                 }
 
-                                function buildTableForSemester(sem, events, scheduleIdx, totalSchedules) {
+                               function buildTableForSemester(sem, events, scheduleIdx, totalSchedules) {
                                     const wrapper = document.createElement('div');
                                     wrapper.className = 'semester-wrapper';
                                     wrapper.id = 'semester-wrapper-' + sem;
@@ -3126,6 +3221,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         table.style.borderCollapse = 'collapse';
                                         table.className = 'schedule-table';
                                         table.setAttribute('data-semester', sem);
+                                        table.dataset.scheduleId = scheduleIds[scheduleIdx] || 0;
 
                                         const thead = document.createElement('thead');
                                         const trHead = document.createElement('tr');
@@ -3149,6 +3245,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                             if (!hasAnyEvent) return;
 
                                             const tr = document.createElement('tr');
+                                            tr.dataset.slot = slot;
                                             const tdTime = document.createElement('td');
                                             tdTime.textContent = slot;
                                             tdTime.classList.add('no-drag');
@@ -3156,10 +3253,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                             for (let d = 1; d <= 5; d++) {
                                                 const td = document.createElement('td');
+                                                const [slotStart, slotEnd] = slot.split('-');
+                                                td.dataset.day = String(d);
+                                                td.dataset.start = slotStart;
+                                                td.dataset.end = slotEnd;
                                                 const cellEvents = events.filter(ev =>
                                                     ev.day === d && (ev.start + '-' + ev.end) === slot
                                                 );
                                                 if (cellEvents.length > 0) {
+                                                    td.classList.add('has-event');
+                                                    td.style.cursor = 'grab';
+                                                    td.dataset.eventId = String(cellEvents[0].id || 0);
                                                     td.innerHTML = cellEvents.map(ev => formatEventLabel(ev)).join('<br>');
                                                 }
                                                 tr.appendChild(td);
@@ -3171,7 +3275,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         table.appendChild(tbody);
                                         table.appendChild(buildDailyHoursFooter(events));
                                         wrapper.appendChild(table);
-                                        enableTdSwap(table);
+                                        enableTdSwap(table, 'CLASS');
 
                                         const pdfBtn = document.createElement('button');
                                         pdfBtn.textContent = 'Sačuvaj kao PDF';
@@ -3685,7 +3789,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             }
                         });
 
-                        function renderColloquiums() {
+                       function renderColloquiums() {
                             const container = document.getElementById('colloquium-container');
                             const typeSelect = document.getElementById('coll-type-select');
                             const semSelect = document.getElementById('coll-sem-select');
@@ -3741,6 +3845,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 table.className = 'schedule-table';
                                 table.style.width = '100%';
                                 table.style.borderCollapse = 'collapse';
+                                table.dataset.semester = sem;
+                                table.dataset.weekStart = weekStart;
 
                                 const thead = document.createElement('thead');
                                 const trH = document.createElement('tr');
@@ -3758,6 +3864,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                 slots.forEach(slot => {
                                     const tr = document.createElement('tr');
+                                    tr.dataset.slot = slot;
                                     const tdTime = document.createElement('td');
                                     tdTime.textContent = slot;
                                     tdTime.classList.add('no-drag');
@@ -3770,9 +3877,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                     for (let d = 1; d <= 6; d++) {
                                         const td = document.createElement('td');
+                                        const [slotStart, slotEnd] = slot.split('-');
+                                        td.dataset.day = String(d);
+                                        td.dataset.start = slotStart;
+                                        td.dataset.end = slotEnd;
                                         const cellEvs = events.filter(e => getDayIdx(e.day) === d && (e.start + '-' + e.end) === slot);
 
                                         if (cellEvs.length > 0) {
+                                            td.classList.add('has-event');
+                                            td.style.cursor = 'grab';
+                                            td.dataset.eventId = String(cellEvs[0].id || 0);
+                                            td.dataset.date = cellEvs[0].date || '';
                                             td.innerHTML = cellEvs.map(e => `<strong style="color:#ecc94b">${e.course}</strong><br>(${e.is_online ? 'ONLINE' : (e.room || '')})`).join('<br>');
                                             td.style.border = '1px solid #444';
                                         }
@@ -3782,6 +3897,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 });
 
                                 table.appendChild(tbody);
+                                enableTdSwap(table, 'COLLOQUIUM');
                                 weekDiv.appendChild(table);
                                 container.appendChild(weekDiv);
                             });
