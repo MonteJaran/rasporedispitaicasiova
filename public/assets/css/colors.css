@@ -1,13 +1,14 @@
 :root{
-    --bg: #0f172a;
-    --panel: #111827;
-    --muted: #94a3b8;
-    --text: #e4e7ed;
-    --accent: #3b82f6;
-    --danger: rgba(239, 68, 134, 0.66);
-    --access: rgba(9, 97, 9, 0.82);
-    --focus-ring: 0 0 0 4px rgba(59,130,246,.25);
+    --bg: #ffffff;
+    --panel: #f4f8fc;
+    --muted: #526d82;
+    --text: #0b2545;
+    --accent: #0077b6;
+    --accent-hover: #005f92;
+    --danger: rgba(217, 4, 41, 0.85);
+    --access: rgba(16, 152, 86, 0.88);
+    --focus-ring: 0 0 0 4px rgba(0, 119, 182, 0.25);
     --radius: 16px;
-    --shadow: 0 10px 30px rgba(0,0,0,.35);
-    --correct: rgba(34, 197, 94, .35);
+    --shadow: 0 8px 24px rgba(11, 37, 69, 0.08);
+    --correct: rgba(34, 197, 94, 0.25);
 }

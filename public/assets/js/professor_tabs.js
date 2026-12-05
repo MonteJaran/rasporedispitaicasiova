@@ -27,11 +27,11 @@ document.addEventListener('DOMContentLoaded', function () {
       if (isHidden) {
         profileEdit.classList.remove('d-none');
         profileView.classList.add('d-none');
-        toggleEditBtn.textContent = 'Zatvori edit';
+        toggleEditBtn.textContent = 'Zatvori';
       } else {
         profileEdit.classList.add('d-none');
         profileView.classList.remove('d-none');
-        toggleEditBtn.textContent = 'Edit profil';
+        toggleEditBtn.textContent = 'Izmijeni profil';
       }
     });
   }

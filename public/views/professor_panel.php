@@ -210,6 +210,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <link rel="stylesheet" href="../assets/css/professor_notes_modal.css">
     <script src="../assets/vendor/fullcalendar/index.global.min.js"></script>
     <script src="../assets/vendor/fullcalendar/locales-all.global.min.js"></script>
+    <link rel="stylesheet" href="../assets/css/style.css">
 
 </head>
 <body>
@@ -235,7 +236,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </li>
         <li class="nav-item" role="presentation">
             <button class="nav-link" id="tab-courses" data-bs-toggle="tab" data-bs-target="#coursesTab" type="button">
-                Predmeti & Kolokvijumi
+                Predmeti i Kolokvijumi
             </button>
         </li>
         <li class="nav-item" role="presentation">
@@ -262,7 +263,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <div class="tab-content mt-3">
         <div class="tab-pane fade show active" id="profileTab">
             <div class="edit-controls mb-3">
-                <button id="toggleEditBtn" class="btn btn-secondary">Edit profil</button>
+                <button id="toggleEditBtn" class="btn btn-secondary">Izmijeni profil</button>
             </div>
 
             <div id="profileView">
@@ -286,8 +287,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     </div>
                     <button type="submit" class="btn btn-primary">Sačuvaj izmjene</button>
                 </form>
-                <button id="openModalBtn" class="btn btn-warning mt-2">Promijeni password</button>
-                <a href="forgot_password.php" class="btn btn-link mt-2">Zaboravili ste password?</a>
+                <button id="openModalBtn" class="btn btn-warning mt-2">Promijeni lozinku</button>
+                <a href="forgot_password.php" class="btn btn-link mt-2">Zaboravili ste lozinku?</a>
             </div>
         </div>
 
@@ -604,21 +605,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="modal-content">
                 <form method="post">
                     <input type="hidden" name="action" value="update_password">
-                    <div class="modal-header"><h5 class="modal-title">Promjena passworda</h5>
+                    <div class="modal-header"><h5 class="modal-title">Promjena lozinke</h5>
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
                     <div class="modal-body">
-                        <div class="mb-3"><label for="oldPassword" class="form-label">Stari password</label>
+                        <div class="mb-3"><label for="oldPassword" class="form-label">Stara lozinka</label>
                             <input type="password" class="form-control" id="oldPassword" name="old_password"
                                    required>
                         </div>
 
-                        <div class="mb-3"><label for="newPassword" class="form-label">Novi password</label>
+                        <div class="mb-3"><label for="newPassword" class="form-label">Nova lozinka</label>
                             <input type="password" class="form-control" id="newPassword" name="new_password"
                                    required>
                         </div>
 
-                        <div class="mb-3"><label for="confirmPassword" class="form-label">Potvrdi novi
+                        <div class="mb-3"><label for="confirmPassword" class="form-label">Potvrdi novu
                                 password</label>
                             <input type="password" class="form-control" id="confirmPassword" name="confirm_password"
                                    required></div>

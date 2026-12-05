@@ -1,4 +1,262 @@
-#logo {
-    width: 50px;
-    height: 50px;
+/* ===== FIT MEDITERAN SVJETLA TEMA ===== */
+
+/* 1. Heder - raspored, veći logo i razmaci */
+header, .header, .navbar, .topbar, .top-bar, .main-header {
+    background: #0b2545 !important;
+    background-color: #0b2545 !important;
+    color: #ffffff !important;
+    border-bottom: 3px solid #0077b6 !important;
+    padding: 14px 40px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+}
+
+/* Lijeva strana: Logo + FIT Sistem */
+header > div:first-child, 
+.header > div:first-child, 
+.navbar-brand,
+header a:first-child {
+    display: flex !important;
+    align-items: center !important;
+    gap: 16px !important;
+    font-size: 1.5rem !important;
+    font-weight: 700 !important;
+    text-decoration: none !important;
+}
+
+/* Veći znak (logo) */
+#logo, header img, .header img, .navbar img {
+    width: 68px !important;
+    height: 68px !important;
+    object-fit: contain !important;
+    margin-right: 16px !important;
+}
+
+/* Desna strana: Navigacioni linkovi (Početna, Panel, Odjavi se) */
+nav:not(.nav-tabs), .nav:not(.nav-tabs), .navbar-nav, header ul, .header ul {
+    background: transparent !important;
+    border: none !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 28px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    list-style: none !important;
+}
+
+header *, .header *, nav:not(.nav-tabs) *, .navbar *, .topbar *, .top-bar *, .main-header * {
+    color: #ffffff !important;
+    text-decoration: none !important;
+}
+
+header a:hover, .header a:hover, nav:not(.nav-tabs) a:hover, .navbar a:hover, .topbar a:hover {
+    color: #90e0ef !important;
+}
+
+/* 2. Glavna dugmad (Edit profil, Sačuvaj...) */
+.btn-primary, .btn-secondary, #toggleEditBtn, button[type="submit"], input[type="submit"] {
+    background: #0077b6 !important;
+    background-color: #0077b6 !important;
+    border-color: #0077b6 !important;
+    color: #ffffff !important;
+    font-weight: 600;
+    transition: background-color 0.2s ease;
+}
+
+.btn-primary:hover, .btn-secondary:hover, #toggleEditBtn:hover, button[type="submit"]:hover, input[type="submit"]:hover {
+    background: #0b2545 !important;
+    background-color: #0b2545 !important;
+    border-color: #0b2545 !important;
+    color: #ffffff !important;
+}
+
+/* Zelena dugmad (Sačuvaj raspoloživost) */
+.btn-success {
+    background-color: #109856 !important;
+    border-color: #109856 !important;
+    color: #ffffff !important;
+}
+
+/* Žuta dugmad (Promijeni password) */
+.btn-warning {
+    background-color: #f59e0b !important;
+    border-color: #f59e0b !important;
+    color: #0b2545 !important;
+    font-weight: 600;
+}
+
+/* Crvena dugmad (Brisanje) */
+.btn-danger, button.danger, .btn-delete {
+    background-color: #d90429 !important;
+    border-color: #d90429 !important;
+    color: #ffffff !important;
+}
+
+/* 3. Tabovi (Profil, Događaji, Predmeti & Kolokvijumi...) */
+.nav-tabs {
+    background: transparent !important;
+    border-bottom: 2px solid #d0e1f2 !important;
+}
+
+.nav-tabs .nav-link {
+    background-color: #f4f8fc !important;
+    color: #0077b6 !important;
+    border: 1px solid #d8e6f3 !important;
+    margin-right: 4px;
+    font-weight: 500;
+}
+
+.nav-tabs .nav-link:hover {
+    background-color: #e6f0fa !important;
+    color: #0b2545 !important;
+}
+
+.nav-tabs .nav-link.active {
+    background-color: #0077b6 !important;
+    color: #ffffff !important;
+    border-color: #0077b6 !important;
+    font-weight: 600;
+}
+
+/* 4. Tabele i kartice */
+.table thead th {
+    background-color: #0b2545 !important;
+    color: #ffffff !important;
+}
+
+.table tbody td {
+    color: #0b2545 !important;
+    border-color: #d8e6f3 !important;
+}
+
+.card, .panel, .modal-content {
+    background-color: #f4f8fc !important;
+    border: 1px solid #d8e6f3 !important;
+    color: #0b2545 !important;
+}
+
+/* 5. Polja za unos */
+.form-control, .form-select {
+    background-color: #ffffff !important;
+    color: #0b2545 !important;
+    border: 1px solid #b8d0e8 !important;
+}
+
+.form-control:focus, .form-select:focus {
+    border-color: #0077b6 !important;
+    box-shadow: 0 0 0 3px rgba(0, 119, 182, 0.2) !important;
+}
+
+/* 6. Profil profesora - kartica sa podacima */
+#profileTab {
+    padding-top: 10px;
+}
+
+#profileView, #profileEdit {
+    background-color: #f4f8fc !important;
+    border: 1px solid #d8e6f3 !important;
+    border-left: 5px solid #0077b6 !important;
+    border-radius: 12px !important;
+    padding: 24px 28px !important;
+    max-width: 560px !important;
+    box-shadow: 0 6px 18px rgba(11, 37, 69, 0.06) !important;
+}
+
+#profileView p {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    margin: 0 !important;
+    padding: 14px 0 !important;
+    border-bottom: 1px solid #dce8f5 !important;
+    font-size: 1.05rem !important;
+    color: #0b2545 !important;
+}
+
+#profileView p:first-child {
+    padding-top: 0 !important;
+}
+
+#profileView p:last-child {
+    border-bottom: none !important;
+    padding-bottom: 0 !important;
+}
+
+#profileView p strong {
+    color: #526d82 !important;
+    font-weight: 600 !important;
+    font-size: 0.92rem !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.5px !important;
+}
+
+.edit-controls {
+    margin-bottom: 18px !important;
+}
+
+#toggleEditBtn {
+    padding: 10px 22px !important;
+    border-radius: 8px !important;
+    font-size: 0.95rem !important;
+    box-shadow: 0 4px 10px rgba(0, 119, 182, 0.2) !important;
+}
+
+/* 7. Forma za uređivanje profila (#profileEdit) */
+#profileEdit .form-label {
+    color: #0b2545 !important;
+    font-weight: 600 !important;
+    font-size: 0.9rem !important;
+    margin-bottom: 6px !important;
+}
+
+#profileEdit .form-control {
+    border-radius: 8px !important;
+    padding: 10px 14px !important;
+}
+
+#profileEdit .form-control[readonly] {
+    background-color: #e9f1fa !important;
+    color: #526d82 !important;
+}
+
+/* Dugme "Sačuvaj izmjene" */
+#profileEdit button[type="submit"] {
+    width: 100% !important;
+    border-radius: 8px !important;
+    padding: 11px !important;
+    margin-bottom: 12px !important;
+}
+
+/* Dugme "Promijeni password" */
+#profileEdit #openModalBtn, button#openModalBtn.btn-warning {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    border: 1.5px solid #0077b6 !important;
+    color: #0077b6 !important;
+    border-radius: 8px !important;
+    padding: 8px 16px !important;
+    font-weight: 600 !important;
+    margin-top: 0 !important;
+}
+
+#profileEdit #openModalBtn:hover, button#openModalBtn.btn-warning:hover {
+    background: #0077b6 !important;
+    background-color: #0077b6 !important;
+    color: #ffffff !important;
+}
+
+/* Link "Zaboravili ste password?" */
+#profileEdit .btn-link {
+    background: transparent !important;
+    border: none !important;
+    color: #0077b6 !important;
+    font-weight: 500 !important;
+    text-decoration: underline !important;
+    padding: 8px 12px !important;
+    margin-top: 0 !important;
+}
+
+#profileEdit .btn-link:hover {
+    color: #0b2545 !important;
 }
