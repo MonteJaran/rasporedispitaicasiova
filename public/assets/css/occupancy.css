@@ -178,3 +178,143 @@
 .occupancy-modal-content option {
     background-color: var(--panel, #111827);
 }
+
+
+/* Statistika zauzetosti sala */
+.occupancy-stats-wrapper {
+    margin: 20px 0;
+    padding: 18px;
+    background: #1f232a;
+    border: 1px solid #3a3f45;
+    border-radius: 10px;
+    color: #f3f4f6;
+}
+
+.occupancy-stats-wrapper h3 {
+    margin-top: 0;
+    margin-bottom: 14px;
+    color: #f3f4f6 !important;
+}
+
+.occupancy-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.occupancy-stat-card {
+    background: #242a31;
+    padding: 12px 15px;
+    border-radius: 8px;
+    border: 1px solid #333;
+}
+
+.occupancy-stat-card--total {
+    border-left: 4px solid #3b82f6;
+}
+
+.occupancy-stat-card--free {
+    border-left: 4px solid #22c55e;
+}
+
+.occupancy-stat-label {
+    font-size: 0.85rem;
+    color: #aaa;
+}
+
+.occupancy-stat-value {
+    font-size: 1.35rem;
+    font-weight: bold;
+    color: #e5e7eb;
+}
+
+.occupancy-stat-card--total .occupancy-stat-value {
+    font-size: 1.5rem;
+    color: #fff;
+}
+
+.occupancy-stat-card--free .occupancy-stat-value {
+    font-size: 1.5rem;
+    color: #22c55e;
+}
+
+.occupancy-stat-sub {
+    font-size: 0.8rem;
+    color: #9ca3af;
+}
+
+.occupancy-stats-details summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: #e5e7eb !important;
+    padding: 6px 0;
+}
+
+.occupancy-stats-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 12px;
+    background: #242a31;
+}
+
+.occupancy-stats-table thead tr {
+    background: #2d333b;
+}
+
+.occupancy-stats-table th,
+.occupancy-stats-table td {
+    color: #f3f4f6 !important;
+    padding: 8px 10px;
+}
+
+.occupancy-stats-table td.occupancy-faculty-breakdown {
+    color: #d1d5db !important;
+}
+
+.occupancy-progress-cell {
+    min-width: 150px;
+}
+
+.occupancy-progress-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.occupancy-progress-bar {
+    flex: 1;
+    height: 8px;
+    background: #374151;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.occupancy-progress-fill {
+    height: 100%;
+}
+
+.occupancy-progress-fill--low,
+.occupancy-progress-text--low {
+    background-color: #22c55e;
+    color: #22c55e !important;
+}
+
+.occupancy-progress-fill--mid,
+.occupancy-progress-text--mid {
+    background-color: #f59e0b;
+    color: #f59e0b !important;
+}
+
+.occupancy-progress-fill--high,
+.occupancy-progress-text--high {
+    background-color: #ef4444;
+    color: #ef4444 !important;
+}
+
+.occupancy-progress-text--low,
+.occupancy-progress-text--mid,
+.occupancy-progress-text--high {
+    background-color: transparent;
+    font-weight: bold;
+}

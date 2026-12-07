@@ -59,6 +59,105 @@ class OccupancyService {
         return $occupancy;
     }
 
+    public function getOccupancyStats($yearId) {
+        $slotsPerDay = 13; // 08:00 - 21:00
+        $daysPerWeek = 5;  // Pon - Pet
+        $totalSlotsPerRoom = $slotsPerDay * $daysPerWeek; // 65 sati sedmično po sali
+
+        $stmtRooms = $this->pdo->query("
+            SELECT id, code, capacity, is_computer_lab, faculty_code
+            FROM room
+            WHERE is_active = TRUE
+            ORDER BY code
+        ");
+        $rooms = $stmtRooms->fetchAll(PDO::FETCH_ASSOC);
+
+        $stmtOcc = $this->pdo->prepare("
+            SELECT room_id, faculty_code, COUNT(*) AS cnt
+            FROM room_occupancy
+            WHERE academic_year_id = ? AND is_active = TRUE
+            GROUP BY room_id, faculty_code
+        ");
+        $stmtOcc->execute([$yearId]);
+        $occRows = $stmtOcc->fetchAll(PDO::FETCH_ASSOC);
+
+        $roomCounts = [];
+        $facultyCounts = [
+            'FIT' => 0,
+            'FEB' => 0,
+            'MTS' => 0,
+            'PF'  => 0,
+            'FSJ' => 0,
+            'FVU' => 0,
+        ];
+        $totalOccupied = 0;
+
+        foreach ($occRows as $row) {
+            $rid = (int)$row['room_id'];
+            $fac = strtoupper(trim((string)$row['faculty_code']));
+            $cnt = (int)$row['cnt'];
+
+            if (!isset($roomCounts[$rid])) {
+                $roomCounts[$rid] = ['total' => 0, 'by_faculty' => []];
+            }
+            $roomCounts[$rid]['total'] += $cnt;
+            $roomCounts[$rid]['by_faculty'][$fac] = ($roomCounts[$rid]['by_faculty'][$fac] ?? 0) + $cnt;
+
+            if (!isset($facultyCounts[$fac])) {
+                $facultyCounts[$fac] = 0;
+            }
+            $facultyCounts[$fac] += $cnt;
+            $totalOccupied += $cnt;
+        }
+
+        $totalRooms = count($rooms);
+        $totalCapacitySlots = $totalRooms * $totalSlotsPerRoom;
+        $overallPercent = $totalCapacitySlots > 0
+            ? round(($totalOccupied / $totalCapacitySlots) * 100, 1)
+            : 0.0;
+        $freePercent = $totalCapacitySlots > 0
+            ? round(max(0, 100 - $overallPercent), 1)
+            : 0.0;
+
+        $facultyStats = [];
+        foreach ($facultyCounts as $fac => $cnt) {
+            $facultyStats[$fac] = [
+                'slots'   => $cnt,
+                'percent' => $totalCapacitySlots > 0 ? round(($cnt / $totalCapacitySlots) * 100, 1) : 0.0,
+            ];
+        }
+
+        $roomStats = [];
+        foreach ($rooms as $r) {
+            $rid = (int)$r['id'];
+            $used = $roomCounts[$rid]['total'] ?? 0;
+            $pct = $totalSlotsPerRoom > 0 ? round(($used / $totalSlotsPerRoom) * 100, 1) : 0.0;
+            $roomStats[] = [
+                'id'              => $rid,
+                'code'            => $r['code'],
+                'capacity'        => (int)$r['capacity'],
+                'is_computer_lab' => (bool)$r['is_computer_lab'],
+                'faculty_code'    => $r['faculty_code'],
+                'used_slots'      => $used,
+                'total_slots'     => $totalSlotsPerRoom,
+                'percent'         => $pct,
+                'free_percent'    => round(max(0, 100 - $pct), 1),
+                'by_faculty'      => $roomCounts[$rid]['by_faculty'] ?? [],
+            ];
+        }
+
+        return [
+            'total_rooms'          => $totalRooms,
+            'slots_per_room'       => $totalSlotsPerRoom,
+            'total_capacity_slots' => $totalCapacitySlots,
+            'total_occupied_slots' => $totalOccupied,
+            'overall_percent'      => $overallPercent,
+            'free_percent'         => $freePercent,
+            'by_faculty'           => $facultyStats,
+            'rooms'                => $roomStats,
+        ];
+    }
+
     public function saveOccupancy($yearId, $selections, $facultyCode) {
         try {
             $this->pdo->beginTransaction();

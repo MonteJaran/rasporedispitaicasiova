@@ -89,8 +89,8 @@ switch ($action) {
                 r.code AS roomcode,
                 c.semester,
                 ae.type_enum,
-                COALESCE(string_agg(DISTINCT p.full_name, ', ') FILTER (WHERE cp.is_assistant = FALSE), '') AS professors,
-                COALESCE(string_agg(DISTINCT p.full_name, ', ') FILTER (WHERE cp.is_assistant = TRUE), '') AS assistants
+                COALESCE(string_agg(DISTINCT p.full_name, ', ') FILTER (WHERE cp.role IN ('LECTURE', 'BOTH') OR (cp.role IS NULL AND cp.is_assistant = FALSE)), '') AS professors,
+                COALESCE(string_agg(DISTINCT p.full_name, ', ') FILTER (WHERE cp.role IN ('EXERCISE', 'BOTH') OR (cp.role IS NULL AND cp.is_assistant = TRUE)), '') AS assistants
             FROM academic_event ae
             JOIN course c ON ae.course_id = c.id
             LEFT JOIN room r ON ae.room_id = r.id
@@ -154,7 +154,7 @@ switch ($action) {
         }
 
         break;
-
+        
     case 'get_holidays':
 
         try {
