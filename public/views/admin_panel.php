@@ -456,15 +456,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (isset($_POST['action'])) {
         switch ($_POST['action']) {
             case 'add_profesor':
-                $full_name = $_POST['full_name'];
-                $email = $_POST['email'];
+                $full_name = trim($_POST['full_name'] ?? '');
+                $email = trim($_POST['email'] ?? '');
+                $username = trim($_POST['username'] ?? '');
+                $password = $_POST['password'] ?? '';
+                $role = $_POST['role'] ?? 'PROFESSOR';
+                if (!in_array($role, ['ADMIN', 'PROFESSOR'], true)) {
+                    $role = 'PROFESSOR';
+                }
+
+                if ($username !== '' && $password === '') {
+                    $error = "Ako unosite korisničko ime, morate unijeti i lozinku.";
+                    break;
+                }
 
                 try {
-                    $stmt = $pdo->prepare("INSERT INTO professor (full_name, email, is_active) VALUES (?, ?, TRUE)");
+                    $pdo->beginTransaction();
+
+                    if ($username !== '') {
+                        $chk = $pdo->prepare("SELECT id FROM user_account WHERE username = ? LIMIT 1");
+                        $chk->execute([$username]);
+                        if ($chk->fetch()) {
+                            $pdo->rollBack();
+                            $error = "Korisničko ime već postoji.";
+                            break;
+                        }
+                    }
+
+                    $stmt = $pdo->prepare("INSERT INTO professor (full_name, email, is_active) VALUES (?, ?, TRUE) RETURNING id");
                     $stmt->execute([$full_name, $email]);
-                    header("Location: ?page=profesori&success=1&message=" . urlencode("Profesor je uspješno dodat."));
+                    $newProfId = (int)$stmt->fetchColumn();
+
+                    $mailSent = null;
+                    if ($username !== '' && $password !== '') {
+                        $password_hash = password_hash($password, PASSWORD_DEFAULT);
+                        $accStmt = $pdo->prepare("INSERT INTO user_account (username, password_hash, role_enum, is_active, professor_id) VALUES (?, ?, ?, TRUE, ?)");
+                        $accStmt->execute([$username, $password_hash, $role, $newProfId]);
+
+                        if ($email !== '') {
+                            $mailSent = sendAccountCredentialsEmail($email, $username, $password);
+                        }
+                    }
+
+                    $pdo->commit();
+
+                    $successMsg = "Profesor je uspješno dodat.";
+                    if ($username !== '') {
+                        $successMsg .= " Nalog je kreiran.";
+                        if ($mailSent === true) {
+                            $successMsg .= " Podaci za prijavu su poslani na email.";
+                        } elseif ($mailSent === false) {
+                            $successMsg .= " Napomena: slanje emaila sa lozinkom nije uspjelo — prenesite lozinku ručno.";
+                        }
+                    }
+
+                    header("Location: ?page=profesori&success=1&message=" . urlencode($successMsg));
                     exit;
                 } catch (PDOException $e) {
+                    if ($pdo->inTransaction()) $pdo->rollBack();
                     $error = "Greška pri dodavanju profesora: " . $e->getMessage();
                 }
                 break;
@@ -585,12 +634,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $id = (int)$_POST['id'];
 
                     try {
-                        $stmt = $pdo->prepare("UPDATE professor SET is_active = FALSE WHERE id = ?");
-                        $stmt->execute([$id]);
+                        $pdo->beginTransaction();
+                        $pdo->prepare("UPDATE professor SET is_active = FALSE WHERE id = ?")->execute([$id]);
+                        $pdo->prepare("UPDATE user_account SET is_active = FALSE WHERE professor_id = ?")->execute([$id]);
+                        $pdo->commit();
 
-                        header("Location: ?page=profesori&success=1&message=" . urlencode("Profesor je uspješno deaktiviran."));
+                        header("Location: ?page=profesori&success=1&message=" . urlencode("Profesor i njegov nalog su uspješno deaktivirani."));
                         exit;
                     } catch (PDOException $e) {
+                        if ($pdo->inTransaction()) $pdo->rollBack();
                         $error = "Greška pri deaktiviranju profesora: " . $e->getMessage();
                     }
                 }
@@ -601,13 +653,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $id = (int)$_POST['id'];
 
                     try {
-                        $stmt = $pdo->prepare("DELETE FROM professor WHERE id = ?");
-                        $stmt->execute([$id]);
+                        $pdo->beginTransaction();
+                        $pdo->prepare("DELETE FROM user_account WHERE professor_id = ?")->execute([$id]);
+                        $pdo->prepare("DELETE FROM professor WHERE id = ?")->execute([$id]);
+                        $pdo->commit();
 
                         header("Location: ?page=profesori&success=1&message=" . urlencode("Profesor je trajno obrisan."));
                         exit;
                     } catch (PDOException $e) {
-                        $error = "Ne možete trajno obrisati ovog profesora jer postoje podaci vezani za njega (predmeti, raspored, nalog...). Probajte ga deaktivirati.";
+                        if ($pdo->inTransaction()) $pdo->rollBack();
+                        $error = "Ne možete trajno obrisati ovog profesora jer postoje podaci vezani za njega (predmeti, raspored...). Probajte ga deaktivirati.";
                     }
                 }
                 break;
@@ -617,12 +672,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $id = (int)$_POST['id'];
 
                     try {
-                        $stmt = $pdo->prepare("UPDATE professor SET is_active = TRUE WHERE id = ?");
-                        $stmt->execute([$id]);
+                        $pdo->beginTransaction();
+                        $pdo->prepare("UPDATE professor SET is_active = TRUE WHERE id = ?")->execute([$id]);
+                        $pdo->prepare("UPDATE user_account SET is_active = TRUE WHERE professor_id = ?")->execute([$id]);
+                        $pdo->commit();
 
-                        header("Location: ?page=profesori&success=1&message=" . urlencode("Profesor je uspješno aktiviran."));
+                        header("Location: ?page=profesori&success=1&message=" . urlencode("Profesor i njegov nalog su uspješno aktivirani."));
                         exit;
                     } catch (PDOException $e) {
+                        if ($pdo->inTransaction()) $pdo->rollBack();
                         $error = "Greška pri aktiviranju profesora: " . $e->getMessage();
                     }
                 }
@@ -822,34 +880,75 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 break;
 
             case 'update_profesor':
-
-                $fields = [];
-                $params = [];
-
-                if (isset($_POST['full_name'])) {
-                    $fields[] = "full_name = ?";
-                    $params[] = $_POST['full_name'];
+                if (!isset($_POST['profesor_id']) || !is_numeric($_POST['profesor_id'])) {
+                    $error = "Profesorov ID nije validan.";
+                    break;
                 }
-                if (isset($_POST['email'])) {
-                    $fields[] = "email = ?";
-                    $params[] = $_POST['email'];
-                }
-                if (!isset($_POST['profesor_id'])) {
-                    throw new Exception("Profesorov ID nije validan.");
-                }
-
-                $params[] = (int)$_POST['profesor_id'];
-
-                if (empty($fields)) {
-                    throw new Exception("Nema podataka za ažuriranje.");
+                $profId = (int)$_POST['profesor_id'];
+                $full_name = trim($_POST['full_name'] ?? '');
+                $email = trim($_POST['email'] ?? '');
+                $username = trim($_POST['username'] ?? '');
+                $password = $_POST['password'] ?? '';
+                $role = $_POST['role'] ?? 'PROFESSOR';
+                if (!in_array($role, ['ADMIN', 'PROFESSOR'], true)) {
+                    $role = 'PROFESSOR';
                 }
 
                 try {
-                    $stmt = $pdo->prepare("UPDATE professor SET " . implode(', ', $fields) . " WHERE id=?");
-                    $stmt->execute($params);
+                    $pdo->beginTransaction();
+
+                    $stmt = $pdo->prepare("UPDATE professor SET full_name = ?, email = ? WHERE id = ?");
+                    $stmt->execute([$full_name, $email, $profId]);
+
+                    $accStmt = $pdo->prepare("SELECT id FROM user_account WHERE professor_id = ? LIMIT 1");
+                    $accStmt->execute([$profId]);
+                    $existingAccId = $accStmt->fetchColumn();
+
+                    if ($existingAccId) {
+                        $accFields = ['role_enum = ?'];
+                        $accParams = [$role];
+
+                        if ($username !== '') {
+                            $dup = $pdo->prepare("SELECT id FROM user_account WHERE username = ? AND id <> ? LIMIT 1");
+                            $dup->execute([$username, $existingAccId]);
+                            if ($dup->fetch()) {
+                                $pdo->rollBack();
+                                $error = "Korisničko ime već postoji.";
+                                break;
+                            }
+                            $accFields[] = 'username = ?';
+                            $accParams[] = $username;
+                        }
+                        if ($password !== '') {
+                            $accFields[] = 'password_hash = ?';
+                            $accParams[] = password_hash($password, PASSWORD_DEFAULT);
+                        }
+
+                        $accParams[] = (int)$existingAccId;
+                        $pdo->prepare("UPDATE user_account SET " . implode(', ', $accFields) . " WHERE id = ?")->execute($accParams);
+                    } elseif ($username !== '') {
+                        if ($password === '') {
+                            $pdo->rollBack();
+                            $error = "Unesite lozinku za novi nalog profesora.";
+                            break;
+                        }
+                        $dup = $pdo->prepare("SELECT id FROM user_account WHERE username = ? LIMIT 1");
+                        $dup->execute([$username]);
+                        if ($dup->fetch()) {
+                            $pdo->rollBack();
+                            $error = "Korisničko ime već postoji.";
+                            break;
+                        }
+                        $hash = password_hash($password, PASSWORD_DEFAULT);
+                        $pdo->prepare("INSERT INTO user_account (username, password_hash, role_enum, is_active, professor_id) VALUES (?, ?, ?, TRUE, ?)")
+                            ->execute([$username, $hash, $role, $profId]);
+                    }
+
+                    $pdo->commit();
                     header("Location: ?page=profesori&success=1&message=" . urlencode("Profesor je uspješno ažuriran."));
                     exit;
                 } catch (PDOException $e) {
+                    if ($pdo->inTransaction()) $pdo->rollBack();
                     $error = "Greška pri ažuriranju profesora: " . $e->getMessage();
                 }
                 break;
@@ -1133,7 +1232,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $successMsg .= " Napomena: slanje emaila sa lozinkom nije uspjelo — prenesite lozinku korisniku ručno.";
                     }
 
-                    header("Location: ?page=account&success=1&message=" . urlencode($successMsg));
+                    header("Location: ?page=profesori&success=1&message=" . urlencode($successMsg));
                     exit;
                 } catch (PDOException $e) {
                     $error = 'Greška pri dodavanju korisnika: ' . $e->getMessage();
@@ -1180,7 +1279,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 try {
                     $stmt = $pdo->prepare('UPDATE user_account SET ' . implode(', ', $fields) . ' WHERE id = ?');
                     $stmt->execute($params);
-                    header("Location: ?page=account&success=1&message=" . urlencode("Korisnik je uspješno ažuriran."));
+                    header("Location: ?page=profesori&success=1&message=" . urlencode("Korisnik je uspješno ažuriran."));
                     exit;
                 } catch (PDOException $e) {
                     $error = 'Greška pri ažuriranju korisnika: ' . $e->getMessage();
@@ -1193,7 +1292,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     try {
                         $stmt = $pdo->prepare("UPDATE user_account SET is_active = FALSE WHERE id = ?");
                         $stmt->execute([$id]);
-                        header("Location: ?page=account&success=1&message=" . urlencode("Korisnik je uspješno deaktiviran."));
+                        header("Location: ?page=profesori&success=1&message=" . urlencode("Korisnik je uspješno deaktiviran."));
                         exit;
                     } catch (PDOException $e) {
                         $error = 'Greška pri deaktiviranju korisnika: ' . $e->getMessage();
@@ -1207,7 +1306,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     try {
                         $stmt = $pdo->prepare("UPDATE user_account SET is_active = TRUE WHERE id = ?");
                         $stmt->execute([$id]);
-                        header("Location: ?page=account&success=1&message=" . urlencode("Korisnik je uspješno aktiviran."));
+                        header("Location: ?page=profesori&success=1&message=" . urlencode("Korisnik je uspješno aktiviran."));
                         exit;
                     } catch (PDOException $e) {
                         $error = 'Greška pri aktiviranju korisnika: ' . $e->getMessage();
@@ -1221,7 +1320,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     try {
                         $stmt = $pdo->prepare("DELETE FROM user_account WHERE id = ?");
                         $stmt->execute([$id]);
-                        header("Location: ?page=account&success=1&message=" . urlencode("Nalog je trajno obrisan."));
+                        header("Location: ?page=profesori&success=1&message=" . urlencode("Nalog je trajno obrisan."));
                         exit;
                     } catch (PDOException $e) {
                         $error = 'Ne možete trajno obrisati ovaj nalog jer postoje podaci vezani za njega. Probajte ga deaktivirati.';
@@ -1314,7 +1413,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <li><a href="?page=profesori">Profesori</a></li>
                 <li><a href="?page=predmeti">Predmeti</a></li>
                 <li><a href="?page=sale">Sale</a></li>
-                <li><a href="?page=account">Nalog</a></li>
+
                 <li><a href="?page=zauzetost">Zauzetost sala</a></li>
                 <li><a href="?page=dogadjaji">Informacije</a></li>
                 <li><a href="?page=logout">Rasporedi</a></li>
@@ -1344,10 +1443,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $page = isset($_GET['page']) ? $_GET['page'] : 'pocetna';
 
         switch ($page) {
+       case 'account':
+            echo "<script>window.location.href='?page=profesori';</script>";
+            break;
+
         case 'profesori':
         ?>
-        <h2>Upravljanje profesorima</h2>
+        <h2>Upravljanje profesorima i nalozima</h2>
         <button class="action-button add-button" onclick="toggleForm('profesorForm')">+ Dodaj Profesora</button>
+        <button class="action-button add-button" onclick="toggleForm('accountForm')">+ Dodaj Nalog</button>
         <button class="action-button add-button deadline-button" onclick="toggleForm('deadlineForm')">+ Rok za unos
             kolokvijuma
         </button>
@@ -1362,6 +1466,57 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 <label for="email">Email:</label>
                 <input type="email" id="email" name="email" required>
+
+                <hr style="margin: 12px 0; border-color: #444;">
+                <p style="font-size: 0.9em; color: #aaa; margin-bottom: 8px;">Podaci za prijavu (opcionalno — ako unesete, nalog se odmah kreira i šalje na email):</p>
+
+                <label for="prof_username">Korisničko ime:</label>
+                <input type="text" id="prof_username" name="username" placeholder="npr. ime.prezime">
+
+                <label for="prof_password">Lozinka:</label>
+                <input type="password" id="prof_password" name="password">
+
+                <label for="prof_role">Uloga:</label>
+                <select id="prof_role" name="role">
+                    <option value="PROFESSOR" selected>PROFESSOR</option>
+                    <option value="ADMIN">ADMIN</option>
+                </select>
+
+                <button type="submit">Sačuvaj</button>
+            </form>
+        </div>
+
+        <div id="accountForm" class="form-container" style="display: none">
+            <h3>Novi samostalni ili dodatni nalog</h3>
+            <form method="post">
+                <input type="hidden" name="action" value="add_account">
+
+                <label for="username">Korisničko ime:</label>
+                <input type="text" id="username" name="username" required>
+
+                <label for="password">Lozinka:</label>
+                <input type="password" id="password" name="password" required>
+
+                <label for="role">Uloga:</label>
+                <select id="role" name="role">
+                    <option value="ADMIN">ADMIN</option>
+                    <option value="PROFESSOR">PROFESSOR</option>
+                </select>
+
+                <label for="professor_id">Povezan profesor (opcionalno):</label>
+                <select id="professor_id" name="professor_id">
+                    <option value="">-- Bez povezivanja (samostalni administratorski nalog) --</option>
+                    <?php
+                    try {
+                        $stmt = $pdo->query("SELECT id, full_name, email FROM professor WHERE is_active = TRUE ORDER BY full_name ASC");
+                        while ($p = $stmt->fetch()) {
+                            echo "<option value='" . $p['id'] . "'>" . htmlspecialchars($p['full_name']) . " (" . htmlspecialchars($p['email']) . ")</option>";
+                        }
+                    } catch (PDOException $e) {
+                        echo "<option value=''>Greška pri dohvaćanju profesora</option>";
+                    }
+                    ?>
+                </select>
 
                 <button type="submit">Sačuvaj</button>
             </form>
@@ -1381,7 +1536,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         <form method="get" style="margin: 15px 0;">
             <input type="hidden" name="page" value="profesori">
-            <input type="text" name="q" placeholder="Pretraga po imenu ili emailu..." value="<?= htmlspecialchars($_GET['q'] ?? '') ?>" style="padding:6px; min-width:250px;">
+            <input type="text" name="q" placeholder="Pretraga po imenu, emailu ili korisničkom imenu..." value="<?= htmlspecialchars($_GET['q'] ?? '') ?>" style="padding:6px; min-width:300px;">
             <button type="submit" class="action-button">Pretraži</button>
             <?php if (!empty($_GET['q'])): ?>
                 <a href="?page=profesori" class="action-button" style="text-decoration:none; display:inline-block;">Poništi</a>
@@ -1392,57 +1547,136 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <tr>
                 <th>Ime i prezime</th>
                 <th>Email</th>
+                <th>Korisničko ime</th>
+                <th>Uloga</th>
                 <th>Status</th>
                 <th>Akcije</th>
             </tr>
             <?php
-
             try {
                 $profSearch = trim($_GET['q'] ?? '');
                 if ($profSearch !== '') {
-                    $stmt = $pdo->prepare("SELECT * FROM professor WHERE full_name ILIKE ? OR email ILIKE ? ORDER BY full_name");
+                    $stmt = $pdo->prepare("
+                        SELECT p.*, ua.id AS account_id, ua.username, ua.role_enum, ua.is_active AS account_active
+                        FROM professor p
+                        LEFT JOIN user_account ua ON ua.professor_id = p.id
+                        WHERE p.full_name ILIKE ? OR p.email ILIKE ? OR ua.username ILIKE ?
+                        ORDER BY p.full_name
+                    ");
                     $like = '%' . $profSearch . '%';
-                    $stmt->execute([$like, $like]);
+                    $stmt->execute([$like, $like, $like]);
                 } else {
-                    $stmt = $pdo->query("SELECT * FROM professor ORDER BY full_name");
+                    $stmt = $pdo->query("
+                        SELECT p.*, ua.id AS account_id, ua.username, ua.role_enum, ua.is_active AS account_active
+                        FROM professor p
+                        LEFT JOIN user_account ua ON ua.professor_id = p.id
+                        ORDER BY p.full_name
+                    ");
                 }
                 while ($row = $stmt->fetch()) {
                     echo "<tr>";
                     echo "<td>" . htmlspecialchars($row['full_name']) . "</td>";
                     echo "<td>" . htmlspecialchars($row['email']) . "</td>";
+                    echo "<td>" . (!empty($row['username']) ? htmlspecialchars($row['username']) : '<em>Nema nalog</em>') . "</td>";
+                    echo "<td>" . (!empty($row['role_enum']) ? htmlspecialchars($row['role_enum']) : '—') . "</td>";
                     echo "<td>" . ($row['is_active'] ? 'Aktivan' : 'Neaktivan') . "</td>";
                     echo "<td>";
-                    echo "<button class='action-button edit-button' data-entity='profesor' data-id='" . $row['id'] . "' data-full_name='" . htmlspecialchars($row['full_name'], ENT_QUOTES) . "' data-email='" . htmlspecialchars($row['email'], ENT_QUOTES) . "'>Uredi</button>";
+                    echo "<button class='action-button edit-button'
+                        data-entity='profesor'
+                        data-id='" . $row['id'] . "'
+                        data-full_name='" . htmlspecialchars($row['full_name'], ENT_QUOTES) . "'
+                        data-email='" . htmlspecialchars($row['email'], ENT_QUOTES) . "'
+                        data-username='" . htmlspecialchars($row['username'] ?? '', ENT_QUOTES) . "'
+                        data-role='" . htmlspecialchars($row['role_enum'] ?? 'PROFESSOR', ENT_QUOTES) . "'
+                        data-has_account='" . (!empty($row['account_id']) ? '1' : '0') . "'>Uredi</button> ";
 
                     if ($row['is_active']) {
                         echo "<form id='delete-profesor-{$row['id']}' style='display:inline' method='post' action='{$_SERVER['PHP_SELF']}'>
                             <input type='hidden' name='action' value='delete_professor'>
                             <input type='hidden' name='id' value='{$row['id']}'>
                             <button type='button' class='action-button delete-button' onclick=\"submitDeleteForm({$row['id']}, 'delete_professor', 'profesor')\">Deaktiviraj</button>
-                        </form>";
+                        </form> ";
                     } else {
                         echo "<form id='activate-profesor-{$row['id']}' style='display:inline' method='post' action='{$_SERVER['PHP_SELF']}'>
                             <input type='hidden' name='action' value='activate_professor'>
                             <input type='hidden' name='id' value='{$row['id']}'>
                             <button type='button' class='action-button activation-button' onclick=\"submitDeleteForm({$row['id']}, 'activate_professor', 'profesor')\">Aktiviraj</button>
-                        </form>";
+                        </form> ";
                     }
 
                     echo "<form id='harddelete-profesor-{$row['id']}' style='display:inline' method='post' action='{$_SERVER['PHP_SELF']}'>
                         <input type='hidden' name='action' value='hard_delete_professor'>
                         <input type='hidden' name='id' value='{$row['id']}'>
-                        <button type='button' class='action-button delete-button' onclick=\"if(confirm('Trajno obrisati ovog profesora? Ova akcija se ne može poništiti.')) submitDeleteForm({$row['id']}, 'hard_delete_professor', 'profesor')\">Obriši trajno</button>
+                        <button type='button' class='action-button delete-button' onclick=\"if(confirm('Trajno obrisati ovog profesora i njegov nalog? Ova akcija se ne može poništiti.')) submitDeleteForm({$row['id']}, 'hard_delete_professor', 'profesor')\">Obriši trajno</button>
                     </form>";
 
                     echo "</td>";
                     echo "</tr>";
                 }
-
             } catch (PDOException $e) {
-                echo "<tr><td colspan='5'>Greška pri dohvaćanju profesora: " . $e->getMessage() . "</td></tr>";
+                echo "<tr><td colspan='6'>Greška pri dohvaćanju profesora: " . $e->getMessage() . "</td></tr>";
             }
-            echo "</table>";
-            break;
+            ?>
+        </table>
+
+        <?php
+        try {
+            $standaloneStmt = $pdo->query("SELECT * FROM user_account WHERE professor_id IS NULL ORDER BY username");
+            $standaloneAccounts = $standaloneStmt->fetchAll(PDO::FETCH_ASSOC);
+            if (!empty($standaloneAccounts)):
+        ?>
+            <h3 style="margin-top: 35px;">Administratorski i nepovezani nalozi</h3>
+            <table border="1" cellpadding="5">
+                <tr>
+                    <th>Korisničko ime</th>
+                    <th>Uloga</th>
+                    <th>Status</th>
+                    <th>Akcije</th>
+                </tr>
+                <?php foreach ($standaloneAccounts as $acc): ?>
+                    <tr>
+                        <td><?= htmlspecialchars($acc['username']) ?></td>
+                        <td><?= htmlspecialchars($acc['role_enum']) ?></td>
+                        <td><?= $acc['is_active'] ? 'Aktivan' : 'Neaktivan' ?></td>
+                        <td>
+                            <?php
+                            $dataAttr = htmlspecialchars(json_encode([
+                                'id' => (int)$acc['id'],
+                                'username' => $acc['username'],
+                                'role' => $acc['role_enum'],
+                                'professor_id' => null,
+                                'is_active' => $acc['is_active']
+                            ]), ENT_QUOTES);
+                            ?>
+                            <button class="action-button edit-button" data-entity="account" data-payload="<?= $dataAttr ?>">Uredi</button>
+                            <?php if ($acc['is_active']): ?>
+                                <form method="post" action="<?= $_SERVER['PHP_SELF'] ?>" style="display:inline-block; margin-left:2px;">
+                                    <input type="hidden" name="action" value="delete_account">
+                                    <input type="hidden" name="id" value="<?= $acc['id'] ?>">
+                                    <button type="button" class="action-button delete-button" onclick="submitDeleteForm(<?= $acc['id'] ?>, 'delete_account', 'nalog')">Deaktiviraj</button>
+                                </form>
+                            <?php else: ?>
+                                <form method="post" action="<?= $_SERVER['PHP_SELF'] ?>" style="display:inline-block; margin-left:2px;">
+                                    <input type="hidden" name="action" value="activate_account">
+                                    <input type="hidden" name="id" value="<?= $acc['id'] ?>">
+                                    <button type="button" class="action-button activation-button" onclick="submitDeleteForm(<?= $acc['id'] ?>, 'activate_account', 'nalog')">Aktiviraj</button>
+                                </form>
+                            <?php endif; ?>
+                            <form method="post" action="<?= $_SERVER['PHP_SELF'] ?>" style="display:inline-block; margin-left:2px;">
+                                <input type="hidden" name="action" value="hard_delete_account">
+                                <input type="hidden" name="id" value="<?= $acc['id'] ?>">
+                                <button type="button" class="action-button delete-button" onclick="if(confirm('Trajno obrisati ovaj nalog?')) submitDeleteForm(<?= $acc['id'] ?>, 'hard_delete_account', 'nalog')">Obriši trajno</button>
+                            </form>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+            </table>
+        <?php
+            endif;
+        } catch (PDOException $e) {
+            echo "<p>Greška pri dohvaćanju ostalih naloga: " . htmlspecialchars($e->getMessage()) . "</p>";
+        }
+        break;
             case 'predmeti':
                 ?>
 
@@ -1804,123 +2038,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 echo "</table>";
                 break;
-                case 'account':
-                    ?>
-
-                    <h2>Upravljanje nalozima profeora</h2>
-                    <button class="action-button add-button" onclick="toggleForm('accountForm')">+ Dodaj Nalog</button>
-
-                    <div id="accountForm" class="form-container" style="display: none">
-                        <h3>Novi nalog</h3>
-                        <form method="post">
-                            <input type="hidden" name="action" value="add_account">
-
-                            <label for="username">Korisničko ime:</label>
-                            <input type="text" id="username" name="username" required>
-
-                            <label for="password">Lozinka:</label>
-                            <input type="password" id="password" name="password" required>
-
-                            <label for="role">Uloga:</label>
-                            <select id="role" name="role">
-                                <option value="ADMIN">ADMIN</option>
-                                <option value="PROFESSOR">PROFESSOR</option>
-                            </select>
-
-                            <label for="professor_id">Povezan profesor (opcionalno):</label>
-                            <select id="professor_id" name="professor_id">
-                                <option value="">-- Nema --</option>
-                                <?php
-                                try {
-                                    $stmt = $pdo->query("SELECT id, full_name, email FROM professor WHERE is_active = TRUE ORDER BY full_name ASC");
-                                    while ($p = $stmt->fetch()) {
-                                        echo "<option value='" . $p['id'] . "'>" . htmlspecialchars($p['full_name']) . " (" . htmlspecialchars($p['email']) . ")</option>";
-                                    }
-                                } catch (PDOException $e) {
-                                    echo "<option value=''>Greška pri dohvaćanju profesora</option>";
-                                }
-                                ?>
-                            </select>
-
-                            <button type="submit">Sačuvaj</button>
-                        </form>
-                    </div>
-
-                    <form method="get" style="margin: 15px 0;">
-                        <input type="hidden" name="page" value="account">
-                        <input type="text" name="q" placeholder="Pretraga po imenu ili korisničkom imenu..." value="<?= htmlspecialchars($_GET['q'] ?? '') ?>" style="padding:6px; min-width:250px;">
-                        <button type="submit" class="action-button">Pretraži</button>
-                        <?php if (!empty($_GET['q'])): ?>
-                            <a href="?page=account" class="action-button" style="text-decoration:none; display:inline-block;">Poništi</a>
-                        <?php endif; ?>
-                    </form>
-
-                    <table border="1" cellpadding="5">
-                        <tr>
-                            <th>Username</th>
-                            <th>Role</th>
-                            <th>Profesor</th>
-                            <th>Status</th>
-                            <th>Akcije</th>
-                        </tr>
-                        <?php
-                        try {
-                            $accSearch = trim($_GET['q'] ?? '');
-                            if ($accSearch !== '') {
-                                $stmt = $pdo->prepare("SELECT ua.*, p.full_name as professor_name, p.email as professor_email FROM user_account ua LEFT JOIN professor p ON ua.professor_id = p.id WHERE ua.username ILIKE ? OR p.full_name ILIKE ? ORDER BY COALESCE(p.full_name, ua.username)");
-                                $like = '%' . $accSearch . '%';
-                                $stmt->execute([$like, $like]);
-                            } else {
-                                $stmt = $pdo->query("SELECT ua.*, p.full_name as professor_name, p.email as professor_email FROM user_account ua LEFT JOIN professor p ON ua.professor_id = p.id ORDER BY COALESCE(p.full_name, ua.username)");
-                            }
-
-                            
-                            while ($row = $stmt->fetch()) {
-                                echo "<tr>";
-                                echo "<td>" . htmlspecialchars($row['username']) . "</td>";
-                                echo "<td>" . htmlspecialchars($row['role_enum']) . "</td>";
-                                $profDisplay = htmlspecialchars($row['professor_name'] ?? '');
-                                if (!empty($row['professor_email'])) {
-                                    $profDisplay .= ' (' . htmlspecialchars($row['professor_email']) . ')';
-                                }
-                                echo "<td>" . $profDisplay . "</td>";
-                                echo "<td>" . ($row['is_active'] ? 'Aktivan' : 'Neaktivan') . "</td>";
-                                echo "<td>";
-                                $dataAttr = htmlspecialchars(json_encode(['id' => (int)$row['id'], 'username' => $row['username'], 'role' => $row['role_enum'], 'professor_id' => $row['professor_id'], 'is_active' => $row['is_active']]), ENT_QUOTES);
-                                echo "<button class='action-button edit-button' data-entity='account' data-payload='" . $dataAttr . "'>Uredi</button> ";
-
-                                if ($row['is_active']) {
-                                    echo "<form method='post' action='{$_SERVER['PHP_SELF']}' style='display:inline-block; margin-left:2px;'>";
-                                    echo "<input type='hidden' name='action' value='delete_account'>";
-                                    echo "<input type='hidden' name='id' value='" . $row['id'] . "'>";
-                                    echo "<button type='button' class='action-button delete-button' onclick=\"submitDeleteForm({$row['id']}, 'delete_account', 'nalog')\">Deaktiviraj</button>";
-                                    echo "</form>";
-                                } else {
-                                    echo "<form method='post' style='display:inline-block; margin-left:2px;' action='{$_SERVER['PHP_SELF']}'>";
-                                    echo "<input type='hidden' name='action' value='activate_account'>";
-                                    echo "<input type='hidden' name='id' value='" . $row['id'] . "'>";
-                                    echo " <button type='button' class='action-button activation-button' onclick=\"submitDeleteForm({$row['id']}, 'activate_account', 'nalog')\">Aktiviraj</button>";
-                                    echo "</form>";
-                                }
-
-                                echo "<form method='post' style='display:inline-block; margin-left:2px;' action='{$_SERVER['PHP_SELF']}'>";
-                                echo "<input type='hidden' name='action' value='hard_delete_account'>";
-                                echo "<input type='hidden' name='id' value='" . $row['id'] . "'>";
-                                echo "<button type='button' class='action-button delete-button' onclick=\"if(confirm('Trajno obrisati ovaj nalog? Ova akcija se ne može poništiti.')) submitDeleteForm({$row['id']}, 'hard_delete_account', 'nalog')\">Obriši trajno</button>";
-                                echo "</form>";
-
-                                echo "</td>";
-                                echo "</tr>";
-                            }
-                        } catch (PDOException $e) {
-                            echo "<tr><td colspan='6'>Greška pri dohvaćanju naloga: " . $e->getMessage() . "</td></tr>";
-                        }
-                        ?>
-
-                    </table>
-
-                    <?php
-                    break;
+                
 
                 case 'dogadjaji':
                     ?>
