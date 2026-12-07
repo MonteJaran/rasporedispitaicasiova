@@ -7,8 +7,9 @@ body {
 }
 
 header {
-    background: rgba(17, 24, 39, 0.7);
+    background: rgba(11, 37, 69, 0.78);
     backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     padding: 20px 40px;
     display: flex;
     justify-content: space-between;
@@ -20,7 +21,7 @@ header {
 }
 
 header h1 {
-    color: var(--text);
+    color: #ffffff;
     font-size: 28px;
     margin: 0;
 }
@@ -32,14 +33,15 @@ header nav ul {
 }
 
 header nav a {
-    color: var(--muted);
+    color: #ffffff;
     text-decoration: none;
     font-size: 16px;
+    font-weight: 500;
     transition: 0.2s;
 }
 
 header nav a:hover {
-    color: var(--accent);
+    color: #90e0ef;
 }
 
 main {
@@ -278,4 +280,35 @@ footer {
     padding: 20px;
     color: var(--muted);
     margin-top: 40px;
+}
+
+/* Svijetla forma za dodavanje — sva polja usklađena sa svijetlom temom */
+.form-container input[type="date"],
+.form-container input[type="datetime-local"],
+.form-container input[type="number"],
+.form-container select,
+.form-container textarea {
+    background-color: #f4f7fa !important;
+    color: #111827 !important;
+    border: 1px solid #cbd5e1 !important;
+    color-scheme: light;
+}
+
+/* Tamni modal za uređivanje — svijetao tekst u svim poljima */
+#admin-edit-modal input[type="text"],
+#admin-edit-modal input[type="email"],
+#admin-edit-modal input[type="password"],
+#admin-edit-modal input[type="number"],
+#admin-edit-modal input[type="date"],
+#admin-edit-modal input[type="datetime-local"],
+#admin-edit-modal select,
+#admin-edit-modal textarea {
+    background-color: #162033 !important;
+    color: #ffffff !important;
+    border: 1px solid #334155 !important;
+}
+
+#admin-edit-modal select option {
+    background-color: #0b1220 !important;
+    color: #ffffff !important;
 }

@@ -1,16 +1,19 @@
-
-
 function toggleForm(formId) {
     console.log('Toggling form:', formId);
-    const form = document.getElementById(formId);
-    if (form) {
-        if (form.style.display === 'block') {
-            form.style.display = 'none';
-        } else {
-            form.style.display = 'block';
-        }
-    } else {
+    const targetForm = document.getElementById(formId);
+    if (!targetForm) {
         console.error('Form not found:', formId);
+        return;
+    }
+
+    const isAlreadyOpen = targetForm.style.display === 'block';
+
+    document.querySelectorAll('.form-container').forEach(f => {
+        f.style.display = 'none';
+    });
+
+    if (!isAlreadyOpen) {
+        targetForm.style.display = 'block';
     }
 }
 
@@ -253,6 +256,31 @@ function openEditModal(entity, data) {
         const lblEmail = document.createElement('label'); lblEmail.textContent = 'Email:';
         const inpEmail = document.createElement('input'); inpEmail.type = 'email'; inpEmail.name = 'email'; inpEmail.required = true; inpEmail.value = data.email || '';
         form.appendChild(lblEmail); form.appendChild(inpEmail);
+
+        const hr = document.createElement('hr'); hr.style.margin = '14px 0'; hr.style.borderColor = '#444';
+        form.appendChild(hr);
+
+        const lblUser = document.createElement('label'); lblUser.textContent = 'Korisničko ime (ostavite prazno ako nema nalog):';
+        const inpUser = document.createElement('input'); inpUser.type = 'text'; inpUser.name = 'username'; inpUser.value = data.username || '';
+        form.appendChild(lblUser); form.appendChild(inpUser);
+
+        const lblPass = document.createElement('label');
+        lblPass.textContent = data.has_account === '1'
+            ? 'Nova lozinka (ostavite prazno ako ne mijenjate):'
+            : 'Lozinka (obavezno ako kreirate novi nalog):';
+        const inpPass = document.createElement('input'); inpPass.type = 'password'; inpPass.name = 'password';
+        form.appendChild(lblPass); form.appendChild(inpPass);
+
+        const lblRole = document.createElement('label'); lblRole.textContent = 'Uloga:';
+        const selRole = document.createElement('select'); selRole.name = 'role';
+        ['PROFESSOR', 'ADMIN'].forEach(r => {
+            const o = document.createElement('option');
+            o.value = r;
+            o.textContent = r;
+            if ((data.role || 'PROFESSOR') === r) o.selected = true;
+            selRole.appendChild(o);
+        });
+        form.appendChild(lblRole); form.appendChild(selRole);
     }
     
     if (entity === 'academic_year') {
@@ -491,14 +519,18 @@ function openEditModal(entity, data) {
         const inpUser = document.createElement('input'); inpUser.type = 'text'; inpUser.name = 'username'; inpUser.required = true; inpUser.value = data.username || '';
         form.appendChild(lblUser); form.appendChild(inpUser);
 
+        const lblPass = document.createElement('label'); lblPass.textContent = 'Nova lozinka (ostavite prazno ako ne mijenjate):';
+        const inpPass = document.createElement('input'); inpPass.type = 'password'; inpPass.name = 'password';
+        form.appendChild(lblPass); form.appendChild(inpPass);
+
         const lblRole = document.createElement('label'); lblRole.textContent = 'Uloga:';
         const selRole = document.createElement('select'); selRole.name = 'role';
         ['ADMIN','PROFESSOR'].forEach(r => { const o = document.createElement('option'); o.value = r; o.textContent = r; if ((data.role || data.role_enum) === r) o.selected = true; selRole.appendChild(o); });
         form.appendChild(lblRole); form.appendChild(selRole);
 
-        const lblProf = document.createElement('label'); lblProf.textContent = 'Povezan profesor (opcionalno):';
+        const lblProf = document.createElement('label'); lblProf.textContent = 'Povezani profesor (opcionalno):';
         const selProf = document.createElement('select'); selProf.name = 'professor_id';
-        const optNone = document.createElement('option'); optNone.value = ''; optNone.textContent = '-- Nema --'; selProf.appendChild(optNone);
+        const optNone = document.createElement('option'); optNone.value = ''; optNone.textContent = 'Nije povezano sa profesorom'; selProf.appendChild(optNone);
         try {
             const profs = window.adminData && window.adminData.professors ? window.adminData.professors : [];
             profs.forEach(p => {

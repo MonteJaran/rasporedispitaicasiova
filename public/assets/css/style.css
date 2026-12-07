@@ -1,11 +1,16 @@
 /* ===== FIT MEDITERAN SVJETLA TEMA ===== */
 
-/* 1. Heder - raspored, veći logo i razmaci */
+/* 1. Heder - raspored, veći logo, razmaci i blur efekat pri skrolovanju */
 header, .header, .navbar, .topbar, .top-bar, .main-header {
-    background: #0b2545 !important;
-    background-color: #0b2545 !important;
+    background: rgba(11, 37, 69, 0.78) !important;
+    background-color: rgba(11, 37, 69, 0.78) !important;
+    backdrop-filter: blur(10px) !important;
+    -webkit-backdrop-filter: blur(10px) !important;
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 1000 !important;
     color: #ffffff !important;
-    border-bottom: 3px solid #0077b6 !important;
+    border-bottom: none !important;
     padding: 14px 40px !important;
     display: flex !important;
     align-items: center !important;
