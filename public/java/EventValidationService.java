@@ -43,13 +43,33 @@ public class EventValidationService {
             return;
         }
 
-        String cpQuery = "SELECT course_id, professor_id, is_assistant FROM course_professor ORDER BY id";
+        String cpQuery = "SELECT course_id, professor_id, is_assistant, role FROM course_professor ORDER BY id";
         try (Statement stmt = conn.createStatement(); ResultSet rs = stmt.executeQuery(cpQuery)) {
             while (rs.next()) {
-                String key = rs.getInt("course_id") + "_" + rs.getBoolean("is_assistant");
-                courseProfessorsByCourseAndRole
-                        .computeIfAbsent(key, k -> new ArrayList<>())
-                        .add(rs.getInt("professor_id"));
+                int cId = rs.getInt("course_id");
+                int pId = rs.getInt("professor_id");
+                String role = rs.getString("role");
+                boolean isAsst = rs.getBoolean("is_assistant");
+
+                boolean teachesLecture = "LECTURE".equalsIgnoreCase(role) || "BOTH".equalsIgnoreCase(role)
+                        || (role == null && !isAsst);
+                boolean teachesExercise = "EXERCISE".equalsIgnoreCase(role) || "BOTH".equalsIgnoreCase(role)
+                        || (role == null && isAsst);
+
+                if (teachesLecture) {
+                    List<Integer> list = courseProfessorsByCourseAndRole
+                            .computeIfAbsent(cId + "_false", k -> new ArrayList<>());
+                    if (!list.contains(pId)) {
+                        list.add(pId);
+                    }
+                }
+                if (teachesExercise) {
+                    List<Integer> list = courseProfessorsByCourseAndRole
+                            .computeIfAbsent(cId + "_true", k -> new ArrayList<>());
+                    if (!list.contains(pId)) {
+                        list.add(pId);
+                    }
+                }
             }
         }
 
@@ -1358,7 +1378,7 @@ public class EventValidationService {
         return flexibility;
     }
 
-    private List<CoursePriority> determinePriorities(Map<Integer, Double> professorFlexibility) {
+   private List<CoursePriority> determinePriorities(Map<Integer, Double> professorFlexibility) {
         List<CoursePriority> priorities = new ArrayList<>();
 
         for (Course course : courses.values()) {
@@ -1367,7 +1387,8 @@ public class EventValidationService {
                 cp.course = course;
 
                 String queryLec = "SELECT professor_id FROM course_professor WHERE course_id = ? " +
-                        "AND is_assistant = false";
+                        "AND (role IN ('LECTURE', 'BOTH') OR (role IS NULL AND is_assistant = false)) " +
+                        "ORDER BY CASE role WHEN 'LECTURE' THEN 1 WHEN 'BOTH' THEN 2 ELSE 3 END, id LIMIT 1";
                 try (PreparedStatement ps = conn.prepareStatement(queryLec)) {
                     ps.setInt(1, course.idCourse);
                     try (ResultSet rs = ps.executeQuery()) {
@@ -1380,7 +1401,8 @@ public class EventValidationService {
                 }
 
                 String queryEx = "SELECT professor_id FROM course_professor WHERE course_id = ? " +
-                        "AND is_assistant = true";
+                        "AND (role IN ('EXERCISE', 'BOTH') OR (role IS NULL AND is_assistant = true)) " +
+                        "ORDER BY CASE role WHEN 'EXERCISE' THEN 1 WHEN 'BOTH' THEN 2 ELSE 3 END, id LIMIT 1";
                 try (PreparedStatement ps = conn.prepareStatement(queryEx)) {
                     ps.setInt(1, course.idCourse);
                     try (ResultSet rs = ps.executeQuery()) {
@@ -1435,7 +1457,8 @@ public class EventValidationService {
             int scheduleId = (scheduleIdParam != null) ? scheduleIdParam : generateNewScheduleId();
 
             String queryProf = "SELECT professor_id FROM course_professor WHERE course_id = ? " +
-                    "AND is_assistant = false";
+                    "AND (role IN ('LECTURE', 'BOTH') OR (role IS NULL AND is_assistant = false)) " +
+                    "ORDER BY CASE role WHEN 'LECTURE' THEN 1 WHEN 'BOTH' THEN 2 ELSE 3 END, id LIMIT 1";
             int professorId = 0;
             try (PreparedStatement ps = conn.prepareStatement(queryProf)) {
                 ps.setInt(1, courseId);
@@ -1535,7 +1558,8 @@ public class EventValidationService {
             int scheduleId = (scheduleIdParam != null) ? scheduleIdParam : generateNewScheduleId();
 
             String queryAssistant = "SELECT professor_id FROM course_professor WHERE course_id = ? " +
-                    "AND is_assistant = true";
+        "AND (role IN ('EXERCISE', 'BOTH') OR (role IS NULL AND is_assistant = true)) " +
+        "ORDER BY CASE role WHEN 'EXERCISE' THEN 1 WHEN 'BOTH' THEN 2 ELSE 3 END, id LIMIT 1";
             int professorId = 0;
             boolean hasAssistant = false;
 
@@ -1551,7 +1575,8 @@ public class EventValidationService {
 
             if (!hasAssistant) {
                 String queryProfessor = "SELECT professor_id FROM course_professor WHERE course_id = ? " +
-                        "AND is_assistant = false";
+                        "AND (role IN ('LECTURE', 'BOTH') OR (role IS NULL AND is_assistant = false)) " +
+                        "ORDER BY CASE role WHEN 'LECTURE' THEN 1 WHEN 'BOTH' THEN 2 ELSE 3 END, id LIMIT 1";
                 try (PreparedStatement ps = conn.prepareStatement(queryProfessor)) {
                     ps.setInt(1, courseId);
                     try (ResultSet rs = ps.executeQuery()) {

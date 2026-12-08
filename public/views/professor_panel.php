@@ -339,7 +339,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $summerStart = $academicYear ? strtotime($academicYear['summer_semester_start']) : null;
 
                         $stmt = $pdo->prepare("
-                            SELECT c.id, c.name, c.semester, cp.is_assistant,
+                            SELECT c.id, c.name, c.semester, cp.is_assistant, cp.role,
                                    c.colloquium_1_week, c.colloquium_2_week, c.final_exam_week
                             FROM course_professor cp
                             JOIN course c ON c.id = cp.course_id
@@ -353,7 +353,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             echo "<tr><td colspan='6'>Nema pridruženih predmeta.</td></tr>";
                         } else {
                             foreach ($courses as $c) {
-                                $role = $c['is_assistant'] ? 'Asistent' : 'Profesor';
+                                $dbRole = strtoupper($c['role'] ?? '');
+                                if ($dbRole === 'BOTH') {
+                                    $role = 'Profesor i Asistent';
+                                } elseif ($dbRole === 'EXERCISE') {
+                                    $role = 'Asistent';
+                                } elseif ($dbRole === 'LECTURE') {
+                                    $role = 'Profesor';
+                                } else {
+                                    $role = $c['is_assistant'] ? 'Asistent' : 'Profesor';
+                                }
+
                                 $col1Val = $c['colloquium_1_week'];
                                 $col2Val = $c['colloquium_2_week'];
                                 $examVal = $c['final_exam_week'];
@@ -364,7 +374,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 <tr data-course-id="<?php echo (int)$c['id']; ?>">
                                     <td><?php echo htmlspecialchars($c['name']); ?></td>
                                     <td><?php echo htmlspecialchars($c['semester']); ?></td>
-                                    <td><?php echo $role; ?></td>
+                                    <td><?php echo htmlspecialchars($role); ?></td>
                                     <td>
                                         <select class="form-select form-select-sm colloquium-1-select"
                                                 data-course-id="<?php echo (int)$c['id']; ?>">

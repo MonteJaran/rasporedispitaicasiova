@@ -375,7 +375,7 @@ function openEditModal(entity, data) {
             } else if (Array.isArray(data.professors)) {
                 currentAssignments = data.professors;
             } else if (data.professors_list) {
-                 currentAssignments = JSON.parse(data.professors_list);
+                currentAssignments = JSON.parse(data.professors_list);
             }
         } catch(e) { console.error('Error parsing professors', e); }
 
@@ -384,11 +384,26 @@ function openEditModal(entity, data) {
         listContainer.style.marginBottom = '10px';
         profSection.appendChild(listContainer);
 
+        const roleLabels = {
+            'BOTH': 'Predavanja, vježbe i ispit',
+            'LECTURE': 'Predavanja i ispit',
+            'EXERCISE': 'Vježbe / Lab'
+        };
+
+        function resolveRole(item) {
+            if (item.role && roleLabels[item.role]) return item.role;
+            return item.is_assistant ? 'EXERCISE' : 'BOTH';
+        }
+
         function updateHiddenInput() {
-            const payload = currentAssignments.map(a => ({
-                professor_id: a.id || a.professor_id, 
-                is_assistant: a.is_assistant ? 1 : 0
-            }));
+            const payload = currentAssignments.map(a => {
+                const role = resolveRole(a);
+                return {
+                    professor_id: a.id || a.professor_id,
+                    role: role,
+                    is_assistant: role === 'EXERCISE' ? 1 : 0
+                };
+            });
             paInput.value = JSON.stringify(payload);
         }
 
@@ -399,9 +414,10 @@ function openEditModal(entity, data) {
                 row.style.display = 'flex';
                 row.style.justifyContent = 'space-between';
                 row.style.alignItems = 'center';
+                row.style.gap = '8px';
                 row.style.background = 'rgba(255,255,255,0.05)';
-                row.style.padding = '5px 10px';
-                row.style.marginBottom = '5px';
+                row.style.padding = '6px 10px';
+                row.style.marginBottom = '6px';
                 row.style.borderRadius = '4px';
 
                 let name = p.name || p.full_name;
@@ -411,14 +427,33 @@ function openEditModal(entity, data) {
                 }
                 name = name || 'Prof ID: ' + (p.id || p.professor_id);
 
-                const typeLabel = p.is_assistant ? ' (Asistent)' : ' (Profesor)';
-                
                 const span = document.createElement('span');
-                span.textContent = name + typeLabel;
+                span.textContent = name;
+                span.style.flex = '1';
                 row.appendChild(span);
+
+                const roleSelect = document.createElement('select');
+                roleSelect.style.width = 'auto';
+                roleSelect.style.margin = '0';
+                roleSelect.style.padding = '3px 6px';
+                const currentRole = resolveRole(p);
+                Object.entries(roleLabels).forEach(([val, label]) => {
+                    const opt = document.createElement('option');
+                    opt.value = val;
+                    opt.textContent = label;
+                    if (val === currentRole) opt.selected = true;
+                    roleSelect.appendChild(opt);
+                });
+                roleSelect.onchange = () => {
+                    currentAssignments[idx].role = roleSelect.value;
+                    currentAssignments[idx].is_assistant = roleSelect.value === 'EXERCISE' ? 1 : 0;
+                    updateHiddenInput();
+                };
+                row.appendChild(roleSelect);
 
                 const btnRem = document.createElement('button');
                 btnRem.textContent = '×';
+                btnRem.title = 'Ukloni sa predmeta';
                 btnRem.style.color = '#ff4444';
                 btnRem.style.background = 'none';
                 btnRem.style.border = 'none';
@@ -442,6 +477,7 @@ function openEditModal(entity, data) {
         ruleText.style.fontSize = '12px';
         ruleText.style.color = '#888';
         ruleText.style.marginTop = '5px';
+        ruleText.textContent = 'Nove predavače dodajete preko dugmeta "+ Pridruži Profesora".';
         form.appendChild(ruleText);
 
         renderList();

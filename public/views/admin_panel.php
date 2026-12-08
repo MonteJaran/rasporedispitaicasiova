@@ -73,7 +73,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
             }
         }
 
-        $stmt = $pdo->prepare("
+       $stmt = $pdo->prepare("
             SELECT 
                 ae.id,
                 ae.schedule_id,
@@ -85,8 +85,8 @@ if (isset($_GET['action']) && $_GET['action'] === 'getschedule') {
                 c.semester,
                 ae.type_enum,
                 c.is_online,
-                COALESCE(string_agg(DISTINCT p.full_name, ', ') FILTER (WHERE cp.is_assistant = FALSE), '') AS professors,
-                COALESCE(string_agg(DISTINCT p.full_name, ', ') FILTER (WHERE cp.is_assistant = TRUE), '') AS assistants
+                COALESCE(string_agg(DISTINCT p.full_name, ', ') FILTER (WHERE cp.role IN ('LECTURE', 'BOTH') OR (cp.role IS NULL AND cp.is_assistant = FALSE)), '') AS professors,
+                COALESCE(string_agg(DISTINCT p.full_name, ', ') FILTER (WHERE cp.role IN ('EXERCISE', 'BOTH') OR (cp.role IS NULL AND cp.is_assistant = TRUE)), '') AS assistants
             FROM academic_event ae
             JOIN course c ON ae.course_id = c.id
             LEFT JOIN room r ON ae.room_id = r.id
@@ -598,37 +598,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 break;
 
             case 'assign_professor':
-                $course_id = isset($_POST['course_id']) ? (int)$_POST['course_id'] : 0;
-                $professor_id = isset($_POST['professor_id']) ? (int)$_POST['professor_id'] : 0;
-                $is_assistant = isset($_POST['is_assistant']) ? 1 : 0;
+    $course_id = isset($_POST['course_id']) ? (int)$_POST['course_id'] : 0;
+    $professor_id = isset($_POST['professor_id']) ? (int)$_POST['professor_id'] : 0;
+    $role = isset($_POST['role']) ? trim($_POST['role']) : 'BOTH';
 
-                if ($course_id <= 0 || $professor_id <= 0) {
-                    $error = "Morate izabrati i predmet i profesora.";
-                    break;
+    if (!in_array($role, ['LECTURE', 'EXERCISE', 'BOTH'], true)) {
+        $role = 'BOTH';
+    }
+
+    // Sinhronizacija sa starom kolonom is_assistant zbog kompatibilnosti
+    $is_assistant = ($role === 'EXERCISE') ? 1 : 0;
+
+    if ($course_id <= 0 || $professor_id <= 0) {
+        $error = "Morate izabrati i predmet i profesora.";
+        break;
+    }
+
+    try {
+        $stmt = $pdo->prepare("SELECT professor_id, role FROM course_professor WHERE course_id = ?");
+        $stmt->execute([$course_id]);
+        $existing = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        foreach ($existing as $ex) {
+            if ((int)$ex['professor_id'] === $professor_id) {
+                $existingRole = $ex['role'] ?? 'BOTH';
+                if ($existingRole === $role) {
+                    $error = "Odabrani profesor je već pridružen ovom predmetu sa istom ulogom.";
+                    break 2;
                 }
-
-                try {
-                    $stmt = $pdo->prepare("SELECT professor_id, is_assistant FROM course_professor WHERE course_id = ?");
-                    $stmt->execute([$course_id]);
-                    $existing = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-                    foreach ($existing as $ex) {
-                        if ((int)$ex['professor_id'] === $professor_id) {
-                            $error = "Odabrani profesor je već pridružen ovom predmetu.";
-                            break 2;
-                        }
-                    }
-
-                    $stmt = $pdo->prepare("INSERT INTO course_professor (course_id, professor_id, is_assistant) VALUES (?, ?, ?)");
-                    $stmt->execute([$course_id, $professor_id, $is_assistant]);
-
-                    header("Location: ?page=predmeti&success=1&message=" . urlencode("Profesor je uspješno pridružen predmetu."));
-                    exit;
-                } catch (PDOException $e) {
-                    $error = "Greška pri povezivanju profesora i predmeta: " . $e->getMessage();
+                if ($existingRole === 'BOTH' || $role === 'BOTH') {
+                    $error = "Odabrani profesor već pokriva sve oblike nastave ili se uloge preklapaju. Uklonite postojeću dodjelu ako želite da promijenite ulogu.";
+                    break 2;
                 }
-                break;
+            }
+        }
 
+        $stmt = $pdo->prepare("INSERT INTO course_professor (course_id, professor_id, is_assistant, role) VALUES (?, ?, ?, ?)");
+        $stmt->execute([$course_id, $professor_id, $is_assistant, $role]);
+
+        header("Location: ?page=predmeti&success=1&message=" . urlencode("Profesor je uspješno pridružen predmetu."));
+        exit;
+    } catch (PDOException $e) {
+        $error = "Greška pri povezivanju profesora i predmeta: " . $e->getMessage();
+    }
+    break;
             case 'delete_professor':
                 if (isset($_POST['id']) && is_numeric($_POST['id'])) {
                     $id = (int)$_POST['id'];
@@ -954,100 +967,128 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 break;
 
             case 'update_predmet':
-                $fields = [];
-                $params = [];
+    $fields = [];
+    $params = [];
 
-                if (isset($_POST['name'])) {
-                    $fields[] = "name = ?";
-                    $params[] = $_POST['name'];
+    if (isset($_POST['name'])) {
+        $fields[] = "name = ?";
+        $params[] = $_POST['name'];
+    }
+    if (isset($_POST['semester'])) {
+        $fields[] = "semester = ?";
+        $params[] = $_POST['semester'];
+    }
+    if (isset($_POST['code'])) {
+        $fields[] = "code = ?";
+        $params[] = $_POST['code'];
+    }
+    if (isset($_POST['lectures_per_week'])) {
+        $fields[] = "lectures_per_week = ?";
+        $params[] = (int)$_POST['lectures_per_week'];
+    }
+    if (isset($_POST['exercises_per_week'])) {
+        $fields[] = "exercises_per_week = ?";
+        $params[] = (int)$_POST['exercises_per_week'];
+    }
+    if (isset($_POST['labs_per_week'])) {
+        $fields[] = "labs_per_week = ?";
+        $params[] = (int)$_POST['labs_per_week'];
+    }
+    if (isset($_POST['expected_students'])) {
+        $fields[] = "expected_students = ?";
+        $params[] = $_POST['expected_students'] !== '' ? (int)$_POST['expected_students'] : null;
+    }
+    if (isset($_POST['parallel_groups'])) {
+        $fields[] = "parallel_groups = ?";
+        $params[] = (int)$_POST['parallel_groups'] > 0 ? (int)$_POST['parallel_groups'] : 1;
+    }
+
+    $fields[] = "is_optional = ?";
+    $params[] = isset($_POST['is_optional']) ? 1 : 0;
+    $fields[] = "is_online = ?";
+    $params[] = isset($_POST['is_online']) ? 1 : 0;
+    $fields[] = "requires_computer_lab = ?";
+    $params[] = isset($_POST['requires_computer_lab']) ? 1 : 0;
+
+    if (!isset($_POST['course_id'])) {
+        throw new Exception("Course ID nije validan.");
+    }
+
+    $params[] = (int)$_POST['course_id'];
+
+    if (empty($fields)) {
+        throw new Exception("Nema podataka za ažuriranje.");
+    }
+
+    try {
+        $stmt = $pdo->prepare("UPDATE course SET " . implode(', ', $fields) . " WHERE id=?");
+        $stmt->execute($params);
+
+        if (isset($_POST['prof_assignments'])) {
+            $raw = $_POST['prof_assignments'];
+            $assignments = json_decode($raw, true);
+            if (!is_array($assignments)) {
+                throw new Exception('Neispravan format podataka o profesorima.');
+            }
+
+            $normalized = [];
+            $seenPairs = [];
+            $profRoles = [];
+
+            foreach ($assignments as $a) {
+                if (!isset($a['professor_id']) && !isset($a['id'])) {
+                    throw new Exception('Nedostaje professor_id.');
                 }
-                if (isset($_POST['semester'])) {
-                    $fields[] = "semester = ?";
-                    $params[] = $_POST['semester'];
-                }
-                if (isset($_POST['code'])) {
-                    $fields[] = "code = ?";
-                    $params[] = $_POST['code'];
-                }
-                if (isset($_POST['lectures_per_week'])) {
-                    $fields[] = "lectures_per_week = ?";
-                    $params[] = (int)$_POST['lectures_per_week'];
-                }
-                if (isset($_POST['exercises_per_week'])) {
-                    $fields[] = "exercises_per_week = ?";
-                    $params[] = (int)$_POST['exercises_per_week'];
-                }
-                if (isset($_POST['labs_per_week'])) {
-                    $fields[] = "labs_per_week = ?";
-                    $params[] = (int)$_POST['labs_per_week'];
-                }
-                if (isset($_POST['expected_students'])) {
-                    $fields[] = "expected_students = ?";
-                    $params[] = $_POST['expected_students'] !== '' ? (int)$_POST['expected_students'] : null;
-                }
-                if (isset($_POST['parallel_groups'])) {
-                    $fields[] = "parallel_groups = ?";
-                    $params[] = (int)$_POST['parallel_groups'] > 0 ? (int)$_POST['parallel_groups'] : 1;
+                $pid = (int)($a['professor_id'] ?? $a['id']);
+                if ($pid <= 0) {
+                    throw new Exception('Neispravan professor_id.');
                 }
 
-                $fields[] = "is_optional = ?";
-                $params[] = isset($_POST['is_optional']) ? 1 : 0;
-                $fields[] = "is_online = ?";
-                $params[] = isset($_POST['is_online']) ? 1 : 0;
-                $fields[] = "requires_computer_lab = ?";
-                $params[] = isset($_POST['requires_computer_lab']) ? 1 : 0;
-
-                if (!isset($_POST['course_id'])) {
-                    throw new Exception("Course ID nije validan.");
+                // Određivanje uloge (sa fallbackom na is_assistant)
+                if (isset($a['role']) && in_array($a['role'], ['LECTURE', 'EXERCISE', 'BOTH'], true)) {
+                    $role = $a['role'];
+                } else {
+                    $role = (!empty($a['is_assistant'])) ? 'EXERCISE' : 'BOTH';
                 }
 
-                $params[] = (int)$_POST['course_id'];
-
-                if (empty($fields)) {
-                    throw new Exception("Nema podataka za ažuriranje.");
+                $pairKey = $pid . '_' . $role;
+                if (isset($seenPairs[$pairKey])) {
+                    throw new Exception('Isti profesor ne može biti dodijeljen više puta sa istom ulogom.');
+                }
+                if (isset($profRoles[$pid]) && ($role === 'BOTH' || in_array('BOTH', $profRoles[$pid], true))) {
+                    throw new Exception('Isti profesor ne može imati ulogu "Svi oblici nastave" zajedno sa pojedinačnom ulogom.');
                 }
 
-                try {
-                    $stmt = $pdo->prepare("UPDATE course SET " . implode(', ', $fields) . " WHERE id=?");
-                    $stmt->execute($params);
-                    if (isset($_POST['prof_assignments'])) {
-                        $raw = $_POST['prof_assignments'];
-                        $assignments = json_decode($raw, true);
-                        if (!is_array($assignments)) {
-                            throw new Exception('Neispravan format podataka o profesorima.');
-                        }
+                $seenPairs[$pairKey] = true;
+                $profRoles[$pid][] = $role;
 
-                        $count = count($assignments);
+                $normalized[] = [
+                    'professor_id' => $pid,
+                    'role'         => $role,
+                    'is_assistant' => ($role === 'EXERCISE') ? 1 : 0,
+                ];
+            }
 
-                        $ids = [];
-                        foreach ($assignments as $a) {
-                            if (!isset($a['professor_id']) && !isset($a['id'])) throw new Exception('Nedostaje professor_id.');
-                            $pid = (int)($a['professor_id'] ?? $a['id']);
-                            if ($pid <= 0) throw new Exception('Neispravan professor_id.');
-                            if (in_array($pid, $ids)) throw new Exception('Isti profesor ne može biti u više uloga.');
-                            $ids[] = $pid;
-                        }
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare("DELETE FROM course_professor WHERE course_id = ?");
+            $stmt->execute([(int)$_POST['course_id']]);
 
-                        $pdo->beginTransaction();
-                        $stmt = $pdo->prepare("DELETE FROM course_professor WHERE course_id = ?");
-                        $stmt->execute([(int)$_POST['course_id']]);
-
-                        if ($count > 0) {
-                            $ins = $pdo->prepare("INSERT INTO course_professor (course_id, professor_id, is_assistant) VALUES (?, ?, ?)");
-                            foreach ($assignments as $a) {
-                                $pid = (int)($a['professor_id'] ?? $a['id']);
-                                $ins->execute([(int)$_POST['course_id'], $pid, isset($a['is_assistant']) && $a['is_assistant'] ? 1 : 0]);
-                            }
-                        }
-                        $pdo->commit();
-                    }
-                    header("Location: ?page=predmeti&success=1&message=" . urlencode("Predmet je uspješno ažuriran."));
-                    exit;
-                } catch (PDOException $e) {
-                    if ($pdo->inTransaction()) $pdo->rollBack();
-                    $error = "Greška pri ažuriranju predmeta: " . $e->getMessage();
+            if (!empty($normalized)) {
+                $ins = $pdo->prepare("INSERT INTO course_professor (course_id, professor_id, is_assistant, role) VALUES (?, ?, ?, ?)");
+                foreach ($normalized as $item) {
+                    $ins->execute([(int)$_POST['course_id'], $item['professor_id'], $item['is_assistant'], $item['role']]);
                 }
-                break;
+            }
+            $pdo->commit();
+        }
+
+        header("Location: ?page=predmeti&success=1&message=" . urlencode("Predmet je uspješno ažuriran."));
+        exit;
+    } catch (PDOException $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        $error = "Greška pri ažuriranju predmeta: " . $e->getMessage();
+    }
+    break;
 
             case 'update_sala':
                 $fields = [];
@@ -1730,9 +1771,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <?php endwhile; ?>
                         </select>
 
-                        <label>
-                            <input type="checkbox" name="is_assistant"> Asistent
-                        </label>
+                        <label>Uloga na predmetu:</label>
+                        <select name="role" required>
+                            <option value="BOTH">Predavanja, vježbe i ispit</option>
+                            <option value="LECTURE">Predavanja i ispit</option>
+                            <option value="EXERCISE">Vježbe / Lab</option>
+                        </select>
 
                         <button type="submit">Sačuvaj</button>
                     </form>
@@ -1802,6 +1846,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         c.is_active,
         cp.professor_id,
         cp.is_assistant,
+        cp.role,
         p.full_name
     FROM course c
     LEFT JOIN course_professor cp ON cp.course_id = c.id
@@ -1842,13 +1887,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
 
                     if ($r['professor_id']) {
+                        $role = $r['role'] ?? ((int)$r['is_assistant'] ? 'EXERCISE' : 'BOTH');
                         $courses[$cid]['professors'][] = [
                             'id' => (int)$r['professor_id'],
                             'name' => $r['full_name'],
-                            'is_assistant' => (int)$r['is_assistant']
+                            'is_assistant' => (int)$r['is_assistant'],
+                            'role' => $role
                         ];
                     }
                 }
+
+                $roleLabels = [
+                    'LECTURE'  => 'Predavanja i ispit',
+                    'EXERCISE' => 'Vježbe',
+                    'BOTH'     => 'Predavanja, vježbe i ispit',
+                ];
                 ?>
 
                 <table border="1" cellpadding="5">
@@ -1892,7 +1945,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <td>
                                 <?= $c['professors']
                                     ? implode(', ', array_map(
-                                        fn($p) => htmlspecialchars($p['name']) . ($p['is_assistant'] ? ' (A)' : ''),
+                                        function ($p) use ($roleLabels) {
+                                            $r = $p['role'] ?? ($p['is_assistant'] ? 'EXERCISE' : 'BOTH');
+                                            $label = $roleLabels[$r] ?? '';
+                                            return htmlspecialchars($p['name']) . ($label !== '' ? ' (' . $label . ')' : '');
+                                        },
                                         $c['professors']
                                     ))
                                     : '<em>Nema</em>' ?>
@@ -2234,11 +2291,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     }
                                 }
 
-                                $stmt = $pdo->query("SELECT c.id, c.name, c.semester, c.colloquium_1_week, c.colloquium_2_week, c.final_exam_week, p.full_name, cp.is_assistant
+                                $stmt = $pdo->query("SELECT c.id, c.name, c.semester, c.colloquium_1_week, c.colloquium_2_week, c.final_exam_week, p.full_name, cp.is_assistant, cp.role
                                                     FROM course c
                                                     LEFT JOIN course_professor cp ON cp.course_id = c.id
                                                     LEFT JOIN professor p ON p.id = cp.professor_id
-                                                    ORDER BY c.name, cp.is_assistant, p.full_name");
+                                                    ORDER BY c.name, CASE cp.role WHEN 'LECTURE' THEN 1 WHEN 'BOTH' THEN 2 WHEN 'EXERCISE' THEN 3 ELSE 4 END, cp.is_assistant, p.full_name");
                                 $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
                                 $courses = [];
@@ -4051,6 +4108,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $rooms = $occupancyService->getRooms();
 
                     $occupancy = ($year_id > 0) ? $occupancyService->getOccupancy($year_id) : [];
+                    $occStats = ($year_id > 0) ? $occupancyService->getOccupancyStats($year_id) : null;
 
                     $days = [
                         1 => 'PONEDJELJAK',
@@ -4096,6 +4154,79 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <div class="legend-color faculty-fvu"></div>
                             <span>FVU</span></div>
                     </div>
+                    <?php if ($occStats && $occStats['total_rooms'] > 0): ?>
+    <div class="occupancy-stats-wrapper">
+        <h3>Pregled zauzetosti sala (sedmični fond: <?= $occStats['slots_per_room'] ?>h po sali)</h3>
+
+        <div class="occupancy-stats-grid">
+            <div class="occupancy-stat-card occupancy-stat-card--total">
+                <div class="occupancy-stat-label">Ukupna zauzetost</div>
+                <div class="occupancy-stat-value"><?= $occStats['overall_percent'] ?>%</div>
+                <div class="occupancy-stat-sub"><?= $occStats['total_occupied_slots'] ?> / <?= $occStats['total_capacity_slots'] ?> sati</div>
+            </div>
+
+            <div class="occupancy-stat-card occupancy-stat-card--free">
+                <div class="occupancy-stat-label">Slobodno vrijeme</div>
+                <div class="occupancy-stat-value"><?= $occStats['free_percent'] ?>%</div>
+                <div class="occupancy-stat-sub"><?= $occStats['total_capacity_slots'] - $occStats['total_occupied_slots'] ?> slobodnih sati</div>
+            </div>
+
+            <?php foreach ($occStats['by_faculty'] as $facCode => $fData): ?>
+                <div class="occupancy-stat-card">
+                    <div class="occupancy-stat-label">Fakultet <?= htmlspecialchars($facCode) ?></div>
+                    <div class="occupancy-stat-value"><?= $fData['percent'] ?>%</div>
+                    <div class="occupancy-stat-sub"><?= $fData['slots'] ?> sati sedmično</div>
+                </div>
+            <?php endforeach; ?>
+        </div>
+
+        <details class="occupancy-stats-details">
+            <summary>Detaljna zauzetost po salama</summary>
+            <table border="1" class="occupancy-stats-table">
+                <thead>
+                <tr>
+                    <th>Sala</th>
+                    <th>Kapacitet</th>
+                    <th>Tip</th>
+                    <th>Zauzeti sati</th>
+                    <th>Zauzetost (%)</th>
+                    <th>Slobodno (%)</th>
+                    <th>Raspodjela po fakultetima</th>
+                </tr>
+                </thead>
+                <tbody>
+                <?php foreach ($occStats['rooms'] as $rStat):
+                    $pct = $rStat['percent'];
+                    $level = $pct >= 80 ? 'high' : ($pct >= 50 ? 'mid' : 'low');
+                    $facBreakdown = [];
+                    foreach ($rStat['by_faculty'] as $fc => $cnt) {
+                        $fPct = round(($cnt / $rStat['total_slots']) * 100, 1);
+                        $facBreakdown[] = htmlspecialchars($fc) . ": {$cnt}h ({$fPct}%)";
+                    }
+                ?>
+                    <tr>
+                        <td><strong><?= htmlspecialchars($rStat['code']) ?></strong></td>
+                        <td><?= $rStat['capacity'] ?></td>
+                        <td><?= $rStat['is_computer_lab'] ? 'Računarska' : 'Standardna' ?></td>
+                        <td><?= $rStat['used_slots'] ?> / <?= $rStat['total_slots'] ?>h</td>
+                        <td class="occupancy-progress-cell">
+                            <div class="occupancy-progress-wrap">
+                                <div class="occupancy-progress-bar">
+                                    <div class="occupancy-progress-fill occupancy-progress-fill--<?= $level ?>" style="width: <?= min(100, $pct) ?>%;"></div>
+                                </div>
+                                <span class="occupancy-progress-text--<?= $level ?>"><?= $pct ?>%</span>
+                            </div>
+                        </td>
+                        <td><?= $rStat['free_percent'] ?>%</td>
+                        <td class="occupancy-faculty-breakdown"><?= $facBreakdown ? implode(', ', $facBreakdown) : '<em>Nema rezervacija</em>' ?></td>
+                    </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+        </details>
+    </div>
+<?php endif; 
+?>
 
                     <div class="occupancy-container" id="occupancy-grid-container">
                         <table class="occupancy-table" id="occupancy-table">
@@ -4301,7 +4432,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     </script>
                     <?php
                     break;
-
+                    
                 default:
                     echo "<script>window.location.href='?page=pocetna';</script>";
                     break;
