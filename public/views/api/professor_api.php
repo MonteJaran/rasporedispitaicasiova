@@ -81,6 +81,8 @@ switch ($action) {
 
             $stmt = $pdo->prepare("
             SELECT
+                ae.id AS event_id,
+                ae.status_enum,
                 ae.schedule_id,
                 ae.day,
                 ae.starts_at,
@@ -104,7 +106,7 @@ switch ($action) {
                ))
               AND ae.type_enum IN ('LECTURE','EXERCISE','LAB')
               AND ae.schedule_id IN ($in)
-            GROUP BY ae.id, ae.schedule_id, ae.day, ae.starts_at, ae.ends_at, c.name, r.code, c.semester, ae.type_enum
+            GROUP BY ae.id, ae.status_enum, ae.schedule_id, ae.day, ae.starts_at, ae.ends_at, c.name, r.code, c.semester, ae.type_enum
             ORDER BY ae.schedule_id, c.semester, ae.day, ae.starts_at
         ");
 
@@ -136,6 +138,8 @@ switch ($action) {
                     : ($row['professors'] !== '' ? $row['professors'] : $row['assistants']);
 
                 $data['schedules'][$sid][$sem][] = [
+                    'id' => (int)$row['event_id'],
+                    'status' => $row['status_enum'] ?? 'SCHEDULED',
                     'day' => dayNameToWeekdayNum($row['day']),
                     'start' => substr($row['starts_at'], 11, 5),
                     'end' => substr($row['ends_at'], 11, 5),
@@ -154,7 +158,7 @@ switch ($action) {
         }
 
         break;
-        
+
     case 'get_holidays':
 
         try {
@@ -373,6 +377,207 @@ switch ($action) {
             echo json_encode(['success' => false]);
         }
 
+        break;
+
+    case 'cancel_event':
+        $eventId = isset($inputData['event_id']) ? (int)$inputData['event_id'] : 0;
+        $reason = trim((string)($inputData['reason'] ?? ''));
+
+        if ($eventId <= 0) {
+            echo json_encode(['success' => false, 'error' => 'Neispravan ID događaja.']);
+            break;
+        }
+
+        try {
+            $checkStmt = $pdo->prepare("
+                SELECT ae.id
+                FROM academic_event ae
+                WHERE ae.id = ?
+                  AND (
+                      ae.created_by_professor = ?
+                      OR EXISTS (
+                          SELECT 1 FROM event_professor ep
+                          WHERE ep.event_id = ae.id
+                            AND ep.professor_id = ?
+                      )
+                  )
+            ");
+            $checkStmt->execute([$eventId, $professorId, $professorId]);
+            if (!$checkStmt->fetchColumn()) {
+                echo json_encode(['success' => false, 'error' => 'Nemate pravo nad ovim terminom.']);
+                break;
+            }
+
+            $upd = $pdo->prepare("
+                UPDATE academic_event
+                SET status_enum = 'CANCELLED',
+                    cancellation_reason = ?,
+                    cancelled_at = NOW()
+                WHERE id = ?
+            ");
+            $upd->execute([$reason !== '' ? $reason : null, $eventId]);
+
+            echo json_encode(['success' => true]);
+        } catch (PDOException $e) {
+            echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+        }
+        break;
+
+    case 'add_makeup_event':
+        $cancelledEventId = isset($inputData['cancelled_event_id']) ? (int)$inputData['cancelled_event_id'] : 0;
+        $startsAt = trim((string)($inputData['starts_at'] ?? ''));
+        $endsAt = trim((string)($inputData['ends_at'] ?? ''));
+        $roomId = (isset($inputData['room_id']) && (int)$inputData['room_id'] > 0) ? (int)$inputData['room_id'] : null;
+        $isOnline = !empty($inputData['is_online']);
+        $notes = trim((string)($inputData['notes'] ?? ''));
+
+        if ($cancelledEventId <= 0 || $startsAt === '' || $endsAt === '') {
+            echo json_encode(['success' => false, 'error' => 'Nedostaju obavezni podaci za nadoknadu.']);
+            break;
+        }
+
+        if (strtotime($startsAt) === false || strtotime($endsAt) === false || strtotime($startsAt) >= strtotime($endsAt)) {
+            echo json_encode(['success' => false, 'error' => 'Početak nadoknade mora biti prije kraja.']);
+            break;
+        }
+
+        try {
+            $origStmt = $pdo->prepare("
+                SELECT ae.id, ae.course_id, ae.type_enum, ae.schedule_id
+                FROM academic_event ae
+                WHERE ae.id = ?
+                  AND ae.status_enum = 'CANCELLED'
+                  AND (
+                      ae.created_by_professor = ?
+                      OR EXISTS (
+                          SELECT 1 FROM event_professor ep
+                          WHERE ep.event_id = ae.id
+                            AND ep.professor_id = ?
+                      )
+                  )
+            ");
+            $origStmt->execute([$cancelledEventId, $professorId, $professorId]);
+            $orig = $origStmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$orig) {
+                echo json_encode(['success' => false, 'error' => 'Otkazani termin nije pronađen.']);
+                break;
+            }
+
+            $pdo->beginTransaction();
+
+            $ins = $pdo->prepare("
+                INSERT INTO academic_event (
+                    course_id, created_by_professor, type_enum,
+                    starts_at, ends_at, date, room_id, is_online,
+                    notes, is_published, locked_by_admin, schedule_id,
+                    day, status_enum, makeup_for_event_id
+                )
+                VALUES (
+                    ?, ?, ?,
+                    ?, ?, (?)::date, ?, ?,
+                    ?, TRUE, FALSE, ?,
+                    TO_CHAR((?)::date, 'TMDay'), 'MAKEUP', ?
+                )
+                RETURNING id
+            ");
+            $ins->execute([
+                $orig['course_id'],
+                $professorId,
+                $orig['type_enum'],
+                $startsAt,
+                $endsAt,
+                $startsAt,
+                $isOnline ? null : $roomId,
+                $isOnline,
+                $notes !== '' ? $notes : ('Nadoknada za termin #' . $cancelledEventId),
+                $orig['schedule_id'],
+                $startsAt,
+                $cancelledEventId
+            ]);
+            $newId = $ins->fetchColumn();
+
+            $epIns = $pdo->prepare("
+                INSERT INTO event_professor (event_id, professor_id)
+                VALUES (?, ?)
+                ON CONFLICT DO NOTHING
+            ");
+            $epIns->execute([$newId, $professorId]);
+
+            $pdo->commit();
+            echo json_encode(['success' => true, 'id' => (int)$newId]);
+        } catch (PDOException $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+        }
+        break;
+
+    case 'get_cancellations_summary':
+        try {
+            $stmt = $pdo->prepare("
+                SELECT
+                    ae.id,
+                    ae.course_id,
+                    c.name AS course_name,
+                    c.semester,
+                    ae.type_enum,
+                    ae.starts_at,
+                    ae.ends_at,
+                    ae.date,
+                    ae.cancellation_reason,
+                    ae.cancelled_at,
+                    COUNT(m.id) AS makeup_count,
+                    COALESCE(
+                        string_agg(
+                            TO_CHAR(m.starts_at, 'DD.MM.YYYY HH24:MI') || '–' || TO_CHAR(m.ends_at, 'HH24:MI'),
+                            ', ' ORDER BY m.starts_at
+                        ),
+                        ''
+                    ) AS makeup_slots
+                FROM academic_event ae
+                LEFT JOIN course c ON c.id = ae.course_id
+                LEFT JOIN academic_event m
+                    ON m.makeup_for_event_id = ae.id
+                   AND m.status_enum = 'MAKEUP'
+                WHERE ae.status_enum = 'CANCELLED'
+                  AND (
+                      ae.created_by_professor = ?
+                      OR EXISTS (
+                          SELECT 1 FROM event_professor ep
+                          WHERE ep.event_id = ae.id
+                            AND ep.professor_id = ?
+                      )
+                  )
+                GROUP BY ae.id, ae.course_id, c.name, c.semester, ae.type_enum,
+                         ae.starts_at, ae.ends_at, ae.date, ae.cancellation_reason, ae.cancelled_at
+                ORDER BY ae.starts_at DESC
+            ");
+            $stmt->execute([$professorId, $professorId]);
+            $items = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+            $cancelledCount = count($items);
+            $compensatedCount = 0;
+            foreach ($items as $item) {
+                if ((int)$item['makeup_count'] > 0) {
+                    $compensatedCount++;
+                }
+            }
+            $remainingCount = max(0, $cancelledCount - $compensatedCount);
+
+            echo json_encode([
+                'success' => true,
+                'summary' => [
+                    'cancelled' => $cancelledCount,
+                    'compensated' => $compensatedCount,
+                    'remaining' => $remainingCount
+                ],
+                'items' => $items
+            ], JSON_UNESCAPED_UNICODE);
+        } catch (PDOException $e) {
+            echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+        }
         break;
 
     default:
