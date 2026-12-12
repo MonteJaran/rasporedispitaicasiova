@@ -607,6 +607,52 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <div class="tab-pane fade" id="scheduleTab">
             <h3>Moj raspored časova</h3>
             <div id="professor-schedule-container"></div>
+
+            <hr class="my-4">
+            <h4>Pregled otkazanih i nadoknađenih časova</h4>
+            <div class="row g-3 mb-3" id="cancellationsSummaryCards">
+                <div class="col-md-4">
+                    <div class="card border-danger">
+                        <div class="card-body">
+                            <div class="text-muted small">Otkazano časova</div>
+                            <div class="fs-4 fw-bold text-danger" id="summaryCancelledCount">0</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="card border-success">
+                        <div class="card-body">
+                            <div class="text-muted small">Nadoknađeno časova</div>
+                            <div class="fs-4 fw-bold text-success" id="summaryCompensatedCount">0</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="card border-warning">
+                        <div class="card-body">
+                            <div class="text-muted small">Preostalo za nadoknadu</div>
+                            <div class="fs-4 fw-bold text-warning" id="summaryRemainingCount">0</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-bordered table-hover" id="cancelledEventsTable">
+                    <thead class="table-light">
+                    <tr>
+                        <th>Predmet</th>
+                        <th>Originalni termin</th>
+                        <th>Razlog otkazivanja</th>
+                        <th>Nadoknade</th>
+                        <th>Akcija</th>
+                    </tr>
+                    </thead>
+                    <tbody id="cancelledEventsBody">
+                    <tr><td colspan="5" class="text-muted">Učitavanje...</td></tr>
+                    </tbody>
+                </table>
+            </div>
         </div>
     </div>
 
@@ -653,6 +699,66 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="note-modal-actions">
                 <button id="noteSaveBtn">✔</button>
                 <button id="noteDeleteBtn" class="danger">🗑</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="cancelEventModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Otkaži čas</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="mb-2" id="cancelEventInfo"></p>
+                    <input type="hidden" id="cancelEventId">
+                    <div class="mb-3">
+                        <label for="cancelReasonInput" class="form-label">Razlog otkazivanja (opciono)</label>
+                        <textarea id="cancelReasonInput" class="form-control" rows="2"></textarea>
+                    </div>
+                    <div class="alert alert-warning py-2 px-3 mb-0 small">
+                        <strong>Napomena:</strong> Da li ste sigurni da želite da otkažete ovaj čas? Otkazani čas će biti označen u rasporedu i prebačen u pregled za nadoknadu.
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Odustani</button>
+                    <button type="button" class="btn btn-danger" id="confirmCancelEventBtn">Potvrdi otkazivanje</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="makeupEventModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Evidentiraj nadoknadu</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="makeupCancelledEventId">
+                    <div class="mb-3">
+                        <label for="makeupStartsAt" class="form-label">Početak nadoknade</label>
+                        <input type="datetime-local" id="makeupStartsAt" class="form-control" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="makeupEndsAt" class="form-label">Kraj nadoknade</label>
+                        <input type="datetime-local" id="makeupEndsAt" class="form-control" required>
+                    </div>
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" id="makeupIsOnline">
+                        <label class="form-check-label" for="makeupIsOnline">Online nadoknada</label>
+                    </div>
+                    <div class="mb-3">
+                        <label for="makeupNotes" class="form-label">Napomena (opciono)</label>
+                        <input type="text" id="makeupNotes" class="form-control" placeholder="Npr. sala A102 ili napomena">
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Zatvori</button>
+                    <button type="button" class="btn btn-success" id="confirmMakeupEventBtn">Sačuvaj nadoknadu</button>
+                </div>
             </div>
         </div>
     </div>
@@ -1022,12 +1128,138 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             let scheduleCalendar = null;
             let initialized = false;
+            let cancelModalInstance = null;
+            let makeupModalInstance = null;
+
+            function loadCancellationsSummary() {
+                const tbody = document.getElementById('cancelledEventsBody');
+                if (!tbody) return;
+
+                fetch('api/professor_api.php?action=get_cancellations_summary')
+                    .then(r => r.json())
+                    .then(res => {
+                        if (!res.success) {
+                            tbody.innerHTML = '<tr><td colspan="5" class="text-danger">Greška pri učitavanju pregleda.</td></tr>';
+                            return;
+                        }
+
+                        const { cancelled = 0, compensated = 0, remaining = 0 } = res.summary || {};
+                        document.getElementById('summaryCancelledCount').textContent = cancelled;
+                        document.getElementById('summaryCompensatedCount').textContent = compensated;
+                        document.getElementById('summaryRemainingCount').textContent = remaining;
+
+                        const items = res.items || [];
+                        if (items.length === 0) {
+                            tbody.innerHTML = '<tr><td colspan="5" class="text-muted">Nema evidentiranih otkazanih časova.</td></tr>';
+                            return;
+                        }
+
+                        tbody.innerHTML = items.map(item => {
+                            const isComp = Number(item.makeup_count) > 0;
+                            const statusBadge = isComp
+                                ? `<span class="badge bg-success">Nadoknađeno (${item.makeup_count})</span>`
+                                : `<span class="badge bg-warning text-dark">Čeka nadoknadu</span>`;
+                            const slotsText = item.makeup_slots
+                                ? `<div class="small text-muted mt-1">${item.makeup_slots}</div>`
+                                : '';
+
+                            return `
+                                <tr>
+                                    <td>${item.course_name || ''}</td>
+                                    <td>${item.starts_at || ''}</td>
+                                    <td>${item.cancellation_reason || '<span class="text-muted">—</span>'}</td>
+                                    <td>${statusBadge}${slotsText}</td>
+                                    <td>
+                                        <button type="button" class="btn btn-sm btn-outline-primary add-makeup-btn" data-event-id="${item.id}">
+                                            + Nadoknada
+                                        </button>
+                                    </td>
+                                </tr>
+                            `;
+                        }).join('');
+                    })
+                    .catch(() => {
+                        tbody.innerHTML = '<tr><td colspan="5" class="text-danger">Greška u komunikaciji sa serverom.</td></tr>';
+                    });
+            }
+function loadScheduleEvents() {
+                if (!scheduleCalendar) return;
+
+                fetch('api/professor_api.php?action=get_professor_schedule')
+                    .then(r => r.json())
+                    .then(data => {
+                        if (!data || !data.schedules || !data.schedule_ids || !data.schedule_ids.length) return;
+
+                        const firstId = data.schedule_ids[0];
+                        const semesters = data.schedules[firstId] || {};
+
+                        const events = [];
+
+                        Object.values(semesters).forEach(list => {
+                            list.forEach(e => {
+                                const isCancelled = e.status === 'CANCELLED';
+                                const locationLabel = e.room ? e.room : (e.type ? 'ONLINE' : '');
+                                const typeLine = e.type_label
+                                    ? e.type_label + (locationLabel ? ` (${locationLabel})` : '')
+                                    : locationLabel;
+                                const title = [
+                                    isCancelled ? '[OTKAZANO]' : '',
+                                    e.course,
+                                    typeLine,
+                                    e.professor
+                                ].filter(Boolean).join(' — ');
+
+                                events.push({
+                                    id: String(e.id),
+                                    title: title,
+                                    daysOfWeek: [e.day],
+                                    startTime: e.start,
+                                    endTime: e.end,
+                                    backgroundColor: isCancelled ? '#dc3545' : undefined,
+                                    borderColor: isCancelled ? '#dc3545' : undefined,
+                                    extendedProps: {
+                                        eventId: e.id,
+                                        status: e.status,
+                                        course: e.course
+                                    }
+                                });
+                            });
+                        });
+
+                        scheduleCalendar.removeAllEvents();
+                        scheduleCalendar.addEventSource(events);
+                    });
+            }
+
+            function openCancelModal(ev) {
+                if (!ev) return;
+                const props = ev.extendedProps || {};
+                const eventId = props.eventId || ev.id;
+                if (!eventId) {
+                    alert('Događaj nema ID.');
+                    return;
+                }
+                if (props.status === 'CANCELLED') {
+                    alert('Ovaj čas je već označen kao otkazan.');
+                    return;
+                }
+
+                document.getElementById('cancelEventId').value = eventId;
+                document.getElementById('cancelReasonInput').value = '';
+                document.getElementById('cancelEventInfo').textContent = `${props.course || 'Čas'} (${ev.title})`;
+
+                const el = document.getElementById('cancelEventModal');
+                cancelModalInstance = bootstrap.Modal.getOrCreateInstance(el);
+                cancelModalInstance.show();
+            }
 
             const tabBtn = document.getElementById('schedule-tab-btn');
-            tabBtn.addEventListener('shown.bs.tab', function () {
+            tabBtn?.addEventListener('shown.bs.tab', function () {
+                loadCancellationsSummary();
 
                 if (initialized) {
                     scheduleCalendar.updateSize();
+                    loadScheduleEvents();
                     return;
                 }
 
@@ -1036,11 +1268,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 const container = document.getElementById('professor-schedule-container');
                 container.innerHTML = '';
                 container.style.minHeight = '600px';
+                container.style.position = 'relative';
+                container.style.zIndex = '2';
 
                 scheduleCalendar = new FullCalendar.Calendar(container, {
                     initialView: 'timeGridWeek',
                     locale: 'mne',
-                    
                     firstDay: 1,
                     hiddenDays: [0, 6],
                     allDaySlot: false,
@@ -1055,37 +1288,102 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         return days[arg.date.getDay() - 1] || '';
                     },
 
+                    eventDidMount: function (info) {
+                        info.el.style.cursor = 'pointer';
+                        info.el.style.pointerEvents = 'auto';
+                        info.el.style.zIndex = '10';
+                    },
+
+                    eventClick: function (info) {
+                        info.jsEvent?.preventDefault();
+                        openCancelModal(info.event);
+                    },
+
                     events: []
                 });
 
                 scheduleCalendar.render();
-                fetch('api/professor_api.php?action=get_professor_schedule')
+                loadScheduleEvents();
+            });
+
+            document.getElementById('confirmCancelEventBtn')?.addEventListener('click', function () {
+                const confirmed = confirm('Da li ste sigurni da želite da otkažete ovaj čas?');
+                if (!confirmed) return;
+
+                const eventId = document.getElementById('cancelEventId').value;
+                const reason = document.getElementById('cancelReasonInput').value.trim();
+
+                fetch('api/professor_api.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'cancel_event',
+                        event_id: eventId,
+                        reason: reason
+                    })
+                })
                     .then(r => r.json())
-                    .then(data => {
-                        if (!data || !data.schedules) return;
+                    .then(res => {
+                        if (!res.success) {
+                            alert(res.error || 'Greška pri otkazivanju časa.');
+                            return;
+                        }
+                        cancelModalInstance?.hide();
+                        loadScheduleEvents();
+                        loadCancellationsSummary();
+                    });
+            });
 
-                        const firstId = data.schedule_ids[0];
-                        const semesters = data.schedules[firstId] || {};
+            document.addEventListener('click', function (e) {
+                const btn = e.target.closest('.add-makeup-btn');
+                if (!btn) return;
 
-                        const events = [];
+                document.getElementById('makeupCancelledEventId').value = btn.getAttribute('data-event-id');
+                document.getElementById('makeupStartsAt').value = '';
+                document.getElementById('makeupEndsAt').value = '';
+                document.getElementById('makeupIsOnline').checked = false;
+                document.getElementById('makeupNotes').value = '';
 
-                        Object.values(semesters).forEach(list => {
-                            list.forEach(e => {
-                                const locationLabel = e.room ? e.room : (e.type ? 'ONLINE' : '');
-                                const typeLine = e.type_label
-                                    ? e.type_label + (locationLabel ? ` (${locationLabel})` : '')
-                                    : locationLabel;
-                                const title = [e.course, typeLine, e.professor].filter(Boolean).join(' — ');
-                                events.push({
-                                    title: title,
-                                    daysOfWeek: [e.day],
-                                    startTime: e.start,
-                                    endTime: e.end
-                                });
-                            });
-                        });
+                const el = document.getElementById('makeupEventModal');
+                makeupModalInstance = bootstrap.Modal.getOrCreateInstance(el);
+                makeupModalInstance.show();
+            });
 
-                        scheduleCalendar.addEventSource(events);
+            document.getElementById('confirmMakeupEventBtn')?.addEventListener('click', function () {
+                const cancelledEventId = document.getElementById('makeupCancelledEventId').value;
+                const startVal = document.getElementById('makeupStartsAt').value;
+                const endVal = document.getElementById('makeupEndsAt').value;
+                const isOnline = document.getElementById('makeupIsOnline').checked;
+                const notes = document.getElementById('makeupNotes').value.trim();
+
+                if (!startVal || !endVal) {
+                    alert('Unesite početak i kraj nadoknade.');
+                    return;
+                }
+
+                const startsAt = startVal.replace('T', ' ') + (startVal.length === 16 ? ':00' : '');
+                const endsAt = endVal.replace('T', ' ') + (endVal.length === 16 ? ':00' : '');
+
+                fetch('api/professor_api.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'add_makeup_event',
+                        cancelled_event_id: cancelledEventId,
+                        starts_at: startsAt,
+                        ends_at: endsAt,
+                        is_online: isOnline,
+                        notes: notes
+                    })
+                })
+                    .then(r => r.json())
+                    .then(res => {
+                        if (!res.success) {
+                            alert(res.error || 'Greška pri čuvanju nadoknade.');
+                            return;
+                        }
+                        makeupModalInstance?.hide();
+                        loadCancellationsSummary();
                     });
             });
 
