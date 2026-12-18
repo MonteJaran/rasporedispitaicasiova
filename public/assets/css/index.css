@@ -8,7 +8,7 @@ body {
 
 .hero {
     min-height: 60vh;
-    background: linear-gradient(rgba(0, 30, 80, 0.7), rgba(0, 30, 80, 0.8)), url('../../img/banner.jpg') center/cover no-repeat;
+    background: linear-gradient(rgba(0, 30, 80, 0.7), rgba(0, 30, 80, 0.8));
     display: flex;
     flex-direction: column;
     align-items: center;

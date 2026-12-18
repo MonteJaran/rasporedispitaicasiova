@@ -1,7 +1,6 @@
 /.env
 .idea
 .vscode
-.claude
 .class
 /vendor/
 composer.phar

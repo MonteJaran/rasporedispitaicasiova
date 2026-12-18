@@ -56,7 +56,7 @@ document.addEventListener('DOMContentLoaded', function() {
         return Math.min(score, 4);
     }
 
-    if (passwordInput) {
+    if (passwordInput && pwdMeter) {
         passwordInput.addEventListener('input', function() {
             const strength = calculatePasswordStrength(this.value);
             pwdMeter.className = '';

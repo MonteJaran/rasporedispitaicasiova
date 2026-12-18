@@ -2448,6 +2448,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             }
                         }
 
+                        function swapTdNodes(a, b) {
+                            const aNext = a.nextSibling;
+                            const aParent = a.parentNode;
+                            b.parentNode.insertBefore(a, b);
+                            aParent.insertBefore(b, aNext === b ? a : aNext);
+                        }
+
                         function enableTdSwap(tableEl, category = 'CLASS') {
     const groupName = 'grid-' + category + '-' + Math.random().toString(36).slice(2, 8);
     const rows = tableEl.querySelectorAll('tbody tr');
@@ -2465,6 +2472,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             swapThreshold: 0.65,
             invertSwap: true,
             onMove: function (evt) {
+                // Zaključan raspored se ne smije pomjerati
+                if (window.adminData && window.adminData.schedule_locked) {
+                    return false;
+                }
                 // Ne dozvoli prevlačenje prazne ćelije, ali dozvoli spuštanje NA praznu ćeliju
                 if (!evt.dragged.classList.contains('has-event')) {
                     return false;
@@ -2475,6 +2486,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 const swappedTd = evt.swapItem || null;
 
                 if (!movedTd || !movedTd.classList.contains('has-event')) {
+                    return;
+                }
+                if (window.adminData && window.adminData.schedule_locked) {
+                    alert('Raspored je zaključan! Otključajte ga prije pomjeranja termina.');
                     return;
                 }
                 if (evt.from === evt.to && evt.oldIndex === evt.newIndex) {
@@ -2497,12 +2512,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (weekStart && newDay >= 1) {
                     const base = new Date(weekStart + 'T00:00:00');
                     base.setDate(base.getDate() + (newDay - 1));
-                    newDate = base.toISOString().slice(0, 10);
+                    newDate = base.getFullYear() + '-'
+                        + String(base.getMonth() + 1).padStart(2, '0') + '-'
+                        + String(base.getDate()).padStart(2, '0');
                 }
 
                 const targetEventId = (swappedTd && swappedTd.classList.contains('has-event'))
                     ? parseInt(swappedTd.dataset.eventId || '0', 10)
                     : 0;
+
+                const swappedOld = swappedTd ? {
+                    day: swappedTd.dataset.day || '',
+                    start: swappedTd.dataset.start || '',
+                    end: swappedTd.dataset.end || '',
+                    date: swappedTd.dataset.date || ''
+                } : null;
 
                 movedTd.dataset.day = String(newDay);
                 movedTd.dataset.start = newStart;
@@ -2534,10 +2558,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 sendDragDropUpdate(payload, () => {
                     if (swappedTd) {
-                        const parentA = movedTd.parentNode;
-                        const nextA = movedTd.nextSibling;
-                        swappedTd.parentNode.insertBefore(movedTd, swappedTd);
-                        parentA.insertBefore(swappedTd, nextA);
+                        swapTdNodes(movedTd, swappedTd);
+                        if (swappedOld) {
+                            swappedTd.dataset.day = swappedOld.day;
+                            swappedTd.dataset.start = swappedOld.start;
+                            swappedTd.dataset.end = swappedOld.end;
+                            if (swappedOld.date) swappedTd.dataset.date = swappedOld.date;
+                        }
                     } else {
                         const origCell = evt.from.children[evt.oldIndex];
                         evt.from.insertBefore(movedTd, origCell || null);
@@ -2977,6 +3004,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     } else {
                                         lockedDiv.innerHTML = '<em>Nema zaključanih rasporeda.</em>';
                                     }
+                                } else {
+                                    (async () => {
+                                        const statusDiv = document.getElementById('schedule-status');
+                                        const container = document.getElementById('schedule-container');
+                                        if (!statusDiv || !container) return;
+                                        statusDiv.style.display = 'block';
+                                        statusDiv.innerHTML = '<p style="color:#3b82f6;">Učitavanje posljednjeg rasporeda...</p>';
+                                        container.style.display = 'none';
+                                        container.innerHTML = '';
+
+                                        try {
+                                            const res = await fetch('admin_panel.php?action=getschedule');
+                                            if (!res.ok) throw new Error('HTTP ' + res.status);
+                                            const data = await res.json();
+                                            if (data.error) {
+                                                statusDiv.innerHTML = '<p style="color:#ef4444;">Greška: ' + data.error + '</p>';
+                                                return;
+                                            }
+                                            if ((data.schedule_ids || []).length === 0) {
+                                                statusDiv.innerHTML = '<p>Nema rasporeda u bazi.</p>';
+                                                return;
+                                            }
+                                            statusDiv.innerHTML = '<p style="color:#22c55e;">Prikaz posljednjeg sačuvanog rasporeda</p>';
+                                            container.style.display = 'block';
+                                            renderScheduleData(data);
+                                        } catch (err) {
+                                            statusDiv.innerHTML = '<p style="color:#ef4444;">Greška pri učitavanju: ' + err.message + '</p>';
+                                        }
+                                    })();
                                 }
 
                                 genBtn.parentNode.insertBefore(lockedDiv, genBtn.nextSibling);
