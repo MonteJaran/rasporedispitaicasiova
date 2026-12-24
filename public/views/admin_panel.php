@@ -440,10 +440,14 @@ function validateBlockMove(PDO $pdo, array $block, int $newDay, int $newStart, $
         }
     }
 
-    return ['errors' => array_values(array_unique($errors)), 'warnings' => $warnings];
+    return [
+        'errors' => array_values(array_unique($errors)), 'warnings' => $warnings,
+        'end' => scheduleMinutesToTime($newEnd),
+        'room' => $block['is_online'] ? 'ONLINE' : ($room['code'] ?? 'Bez sale'),
+    ];
 }
 
-if (isset($_GET['action']) && in_array($_GET['action'], ['block_info', 'move_block'], true)) {
+if (isset($_GET['action']) && in_array($_GET['action'], ['block_info', 'check_block', 'move_block'], true)) {
     while (ob_get_level()) {
         ob_end_clean();
     }
@@ -453,7 +457,7 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['block_info', 'move_blo
         echo json_encode(['status' => 'error', 'message' => 'Nemate dozvolu za ovu akciju.']);
         exit;
     }
-    $input = $_GET['action'] === 'move_block' ? (json_decode(file_get_contents('php://input'), true) ?: []) : $_GET;
+    $input = $_GET['action'] !== 'block_info' ? (json_decode(file_get_contents('php://input'), true) ?: []) : $_GET;
     $block = loadScheduleBlock($pdo, (int)($input['event_id'] ?? 0));
     if (!$block) {
         echo json_encode(['status' => 'error', 'message' => 'Termin nije pronađen.']);
@@ -488,8 +492,17 @@ if (isset($_GET['action']) && in_array($_GET['action'], ['block_info', 'move_blo
         echo json_encode(['status' => 'error', 'message' => 'Neispravan dan ili vrijeme.']);
         exit;
     }
+    if ($_GET['action'] === 'check_block' && !empty($input['current_room'])) {
+        $newRoomId = $block['is_online'] || $block['room_id'] === null ? null : (int)$block['room_id'];
+    }
     $newStart = scheduleTimeToMinutes($newStartStr);
     $check = validateBlockMove($pdo, $block, $newDay, $newStart, $newRoomId);
+    if ($_GET['action'] === 'check_block') {
+        $check['status'] = $check['errors'] ? 'error' : ($check['warnings'] ? 'confirm' : 'ok');
+        $check['message'] = implode(' ', $check['errors']);
+        echo json_encode($check, JSON_UNESCAPED_UNICODE);
+        exit;
+    }
     if ($check['errors']) {
         echo json_encode(['status' => 'error', 'message' => implode(' ', $check['errors']), 'errors' => $check['errors']], JSON_UNESCAPED_UNICODE);
         exit;
@@ -2708,6 +2721,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     echo "<button id='generate-schedule' class='option-button'>Generiši raspored časova</button>";
                     echo "<button id='generate-colloquiums' class='option-button' style='margin-left: 10px; background-color: #9333ea;'>Generiši kolokvijume</button>";
+                    echo "<button type='button' id='schedule-backup' class='option-button'>Preuzmi lokalni backup (JSON)</button>";
+                    echo "<p>Prevuci čas na novi početak bloka u istom semestru. Provjeri termin i potvrdi izmjenu.</p>";
                     echo "<div id='schedule-status' style='margin-top:20px; display:none'></div>";
 
                     // Colloquium Section (prikazuje se automatski kad učitani raspored ima kolokvijume - vidi renderScheduleData)
@@ -2748,11 +2763,194 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                     ?>
 
-                    <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
 
 
                     <script>
                         const days = ['Ponedjeljak', 'Utorak', 'Srijeda', 'Četvrtak', 'Petak'];
+
+                        document.getElementById('schedule-backup').addEventListener('click', async function () {
+                            this.disabled = true;
+                            try {
+                                const response = await fetch('admin_panel.php?action=getschedule', {cache: 'no-store'});
+                                const data = await response.json();
+                                if (!response.ok || data.error || !data.schedule_ids?.length) {
+                                    throw new Error(data.error || 'Nema rasporeda za backup.');
+                                }
+                                const savedAt = new Date().toISOString();
+                                const json = JSON.stringify({version: 1, savedAt, data}, null, 2);
+                                const link = document.createElement('a');
+                                link.href = URL.createObjectURL(new Blob([json], {type: 'application/json'}));
+                                link.download = 'raspored-' + savedAt.replace(/[:.]/g, '-') + '.json';
+                                link.click();
+                                setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+                            } catch (error) {
+                                alert('Backup nije napravljen. ' + error.message);
+                            } finally {
+                                this.disabled = false;
+                            }
+                        });
+
+                        function scheduleSlots(events) {
+                            const slots = new Set(events.map(e => e.start + '-' + e.end));
+                            const hour = h => String(h).padStart(2, '0') + ':00';
+                            for (let h = 8; h < 17; h++) slots.add(hour(h) + '-' + hour(h + 1));
+                            return Array.from(slots).sort();
+                        }
+
+                        function enableBlockDrag(table) {
+                            let source, target, timer, request, x, y;
+                            const tip = document.createElement('div');
+                            tip.style.cssText = 'position:fixed;pointer-events:none;z-index:11000;background:#0b1220;color:white;border:1px solid;border-radius:10px;padding:10px 14px;box-shadow:0 6px 22px #0006;font:14px/1.4 system-ui;width:min(275px,80vw);max-height:45vh;overflow:hidden';
+                            const title = document.createElement('strong');
+                            const message = document.createElement('div');
+                            tip.append(title, message);
+
+                            function positionTip() {
+                                const w = tip.offsetWidth, h = tip.offsetHeight;
+                                tip.style.left = Math.max(6, x + 20 + w < innerWidth ? x + 16 : x - w - 16) + 'px';
+                                tip.style.top = Math.max(6, y + 20 + h < innerHeight ? y + 16 : y - h - 16) + 'px';
+                            }
+
+                            function clearPreview() {
+                                clearTimeout(timer);
+                                request?.abort();
+                                request = null;
+                                if (target) target.style.outline = '';
+                                target = null;
+                                tip.remove();
+                            }
+
+                            function showPreview(slot, result) {
+                                const color = {ok:'#4ade80', confirm:'#fbbf24', pending:'#7dd3fc'}[result.status] || '#f87171';
+                                target.style.outline = '3px solid ' + color;
+                                tip.style.borderColor = message.style.color = color;
+                                title.textContent = days[slot.day - 1] + ' · ' + slot.start
+                                    + (result.end ? '–' + result.end : '') + (result.room ? ' · ' + result.room : '');
+                                message.textContent = result.status === 'ok' ? '✓ Termin je dostupan.'
+                                    : result.status === 'confirm' ? 'Upozorenje: ' + result.warnings.join(' ')
+                                    : result.message || 'Provjera nije uspjela.';
+                                if (!tip.isConnected) document.body.appendChild(tip);
+                                positionTip();
+                            }
+
+                            function slotFor(cell) {
+                                return {day: cell.cellIndex, start: cell.parentElement.cells[0].textContent.split('-')[0]};
+                            }
+
+                            async function checkSlot(slot) {
+                                const controller = new AbortController();
+                                request = controller;
+                                try {
+                                    const response = await fetch('admin_panel.php?action=check_block', {
+                                        method: 'POST', signal: controller.signal,
+                                        headers: {'Content-Type': 'application/json'},
+                                        body: JSON.stringify({...slot, event_id: Number(source.dataset.eventId), current_room: true})
+                                    });
+                                    const result = await response.json();
+                                    if (request === controller) showPreview(slot, result);
+                                } catch {
+                                    if (request === controller) showPreview(slot, {status:'error', message:'Provjera nije uspjela.'});
+                                }
+                            }
+                            for (const event of table.querySelectorAll('.sched-ev')) {
+                                event.draggable = true;
+                                event.style.cursor = 'grab';
+                                event.title = 'Prevuci cijeli blok ili klikni za izmjenu';
+                                event.addEventListener('dragstart', e => {
+                                    source = event;
+                                    document.addEventListener('dragover', trackDrag, true);
+                                    document.addEventListener('dragleave', leaveWindow, true);
+                                    document.addEventListener('drop', stopScroll, true);
+                                    e.dataTransfer.effectAllowed = 'move';
+                                    e.dataTransfer.setData('text/plain', event.dataset.eventId);
+                                });
+                                event.addEventListener('dragend', finishDrag);
+                            }
+
+                            let frame, speed = 0, lastTime;
+                            function stopScroll() {
+                                cancelAnimationFrame(frame);
+                                frame = null;
+                                speed = 0;
+                            }
+
+                            function finishDrag() {
+                                document.removeEventListener('dragover', trackDrag, true);
+                                document.removeEventListener('dragleave', leaveWindow, true);
+                                document.removeEventListener('drop', stopScroll, true);
+                                stopScroll();
+                                source = null;
+                                clearPreview();
+                            }
+
+                            function leaveWindow(e) {
+                                if (!e.relatedTarget && (e.clientY <= 0 || e.clientY >= innerHeight ||
+                                    e.clientX <= 0 || e.clientX >= innerWidth)) {
+                                    stopScroll();
+                                    clearPreview();
+                                }
+                            }
+
+                            function scrollStep(now) {
+                                const before = window.scrollY;
+                                const delta = speed * Math.min(40, now - lastTime) / 1000;
+                                lastTime = now;
+                                window.scrollBy({top: delta, behavior: 'instant'});
+                                if (window.scrollY !== before) {
+                                    // The cell under a stationary pointer changes as the page scrolls.
+                                    previewCell(destination(document.elementFromPoint(x, y)));
+                                }
+                                frame = requestAnimationFrame(scrollStep);
+                            }
+
+                            function trackDrag(e) {
+                                x = e.clientX;
+                                y = e.clientY;
+                                const edge = Math.min(90, innerHeight / 5);
+                                const distance = Math.min(y, innerHeight - y);
+                                if (distance >= edge) return stopScroll();
+                                speed = (y < edge ? -1 : 1) * (90 + 600 * (1 - distance / edge));
+                                if (frame == null) {
+                                    lastTime = performance.now();
+                                    frame = requestAnimationFrame(scrollStep);
+                                }
+                            }
+
+                            function destination(element) {
+                                const cell = element?.closest('tbody td');
+                                if (source && cell && table.contains(cell) && cell.cellIndex > 0 && cell !== source.closest('td')) return cell;
+                                return null;
+                            }
+
+                            table.addEventListener('dragover', e => {
+                                const cell = destination(e.target);
+                                if (cell) {
+                                    e.preventDefault();
+                                    e.dataTransfer.dropEffect = 'move';
+                                }
+                                previewCell(cell);
+                            });
+
+                            function previewCell(cell) {
+                                if (!cell) return clearPreview();
+                                if (cell === target) return positionTip();
+                                clearPreview();
+                                target = cell;
+                                const slot = slotFor(cell);
+                                showPreview(slot, {status:'pending', message:'Provjeravam termin…'});
+                                timer = setTimeout(() => checkSlot(slot), 180);
+                            }
+                            table.addEventListener('dragleave', e => {
+                                if (!table.contains(e.relatedTarget)) clearPreview();
+                            });
+                            table.addEventListener('drop', e => {
+                                const cell = destination(e.target);
+                                if (!cell) return;
+                                e.preventDefault();
+                                clearPreview();
+                                openBlockEditor(source.dataset.eventId, slotFor(cell));
+                            });
+                        }
 
                         function formatEventLabel(ev) {
                             const typeMap = {
@@ -2783,7 +2981,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         // ---- Ručna izmjena generisanog rasporeda (klik na čas u tabeli) ----
                         // Pomjera se cijeli blok (npr. predavanja 10-13h) - server provjerava
                         // sukobe sale/profesora/semestra, dnevni fond, 8-17h i zauzetost sala.
-                        async function openBlockEditor(eventId) {
+                        async function openBlockEditor(eventId, drop = null) {
                             let info;
                             try {
                                 info = await (await fetch('admin_panel.php?action=block_info&event_id=' + encodeURIComponent(eventId))).json();
@@ -2796,6 +2994,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 return;
                             }
                             const b = info.block;
+                            if (drop && b.locked) return alert('Otključajte raspored prije izmjene.');
+                            if (drop && (Number(drop.start.slice(0, 2)) + b.hours > 17 || !/^(0[89]|1[0-6]):00$/.test(drop.start))) {
+                                return alert('Cijeli blok mora biti između 08:00 i 17:00 i početi na puni sat.');
+                            }
                             const dayNames = ['', 'Ponedjeljak', 'Utorak', 'Srijeda', 'Četvrtak', 'Petak'];
                             const typeNames = {LECTURE: 'Predavanje', EXERCISE: 'Vježbe', LAB: 'Lab'};
 
@@ -2829,13 +3031,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 box.appendChild(wrap);
                                 return sel;
                             };
-                            const daySel = mkSelect('Dan', 'day', [1, 2, 3, 4, 5].map(d => [d, dayNames[d]]), b.weekday);
+                            const daySel = mkSelect('Dan', 'day', [1, 2, 3, 4, 5].map(d => [d, dayNames[d]]), drop ? drop.day : b.weekday);
                             const starts = [];
                             for (let h = 8; h + b.hours <= 17; h++) {
                                 const hh = String(h).padStart(2, '0') + ':00';
                                 starts.push([hh, hh + ' - ' + String(h + b.hours).padStart(2, '0') + ':00']);
                             }
-                            const startSel = mkSelect('Vrijeme', 'start', starts, b.start);
+                            const startSel = mkSelect('Vrijeme', 'start', starts, drop ? drop.start : b.start);
                             let roomSel = null;
                             if (!b.is_online) {
                                 roomSel = mkSelect('Sala', 'room_id', info.rooms.map(r => [r.id,
@@ -2863,34 +3065,64 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             btns.appendChild(saveBtn);
                             box.appendChild(btns);
                             cancelBtn.addEventListener('click', () => overlay.remove());
-                            overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+                            overlay.addEventListener('click', (e) => { if (!saving && e.target === overlay) overlay.remove(); });
 
-                            const submit = async (force) => {
-                                saveBtn.disabled = true;
-                                msg.style.color = '#f87171';
-                                msg.textContent = '';
-                                let res;
+                            msg.setAttribute('role', 'status');
+                            const fields = [daySel, startSel, roomSel].filter(Boolean);
+                            let revision = 0;
+                            let saving = false;
+
+                            async function requestMove(action, force = false) {
                                 try {
-                                    res = await (await fetch('admin_panel.php?action=move_block', {
+                                    const response = await fetch('admin_panel.php?action=' + action, {
                                         method: 'POST',
                                         headers: {'Content-Type': 'application/json'},
                                         body: JSON.stringify({
                                             event_id: Number(eventId), day: Number(daySel.value), start: startSel.value,
-                                            room_id: roomSel ? Number(roomSel.value) : null, force: force
+                                            room_id: roomSel ? Number(roomSel.value) : null, force
                                         })
-                                    })).json();
-                                } catch (e) {
-                                    res = {status: 'error', message: 'Greška u komunikaciji sa serverom.'};
+                                    });
+                                    return await response.json();
+                                } catch {
+                                    return {status: 'error', message: 'Greška u komunikaciji sa serverom. Promijeni izbor ili ponovo otvori termin.'};
                                 }
-                                saveBtn.disabled = false;
-                                if (res.status === 'confirm') {
-                                    if (confirm('Upozorenje:\n' + res.warnings.join('\n') + '\n\nSačuvati izmjenu uprkos tome?')) {
+                            }
+
+                            function showResult(res) {
+                                const warning = res.status === 'confirm';
+                                const valid = res.status === 'ok';
+                                saveBtn.disabled = !(valid || warning);
+                                msg.style.color = valid ? '#4ade80' : warning ? '#fbbf24' : '#f87171';
+                                msg.textContent = valid ? 'Termin je dostupan.'
+                                    : warning ? 'Upozorenje: ' + res.warnings.join(' ')
+                                    : res.message || 'Provjera termina nije uspjela.';
+                            }
+
+                            async function previewMove() {
+                                const current = ++revision;
+                                saveBtn.disabled = true;
+                                msg.style.color = '#cbd5e1';
+                                msg.textContent = 'Provjeravam termin…';
+                                const result = await requestMove('check_block');
+                                if (current === revision && overlay.isConnected) showResult(result);
+                            }
+
+                            const submit = async (force) => {
+                                saving = true;
+                                saveBtn.disabled = true;
+                                cancelBtn.disabled = true;
+                                fields.forEach(field => field.disabled = true);
+                                msg.textContent = 'Čuvam izmjenu…';
+                                const res = await requestMove('move_block', force);
+                                if (res.status !== 'ok') {
+                                    if (res.status === 'confirm' && !force &&
+                                        confirm('Upozorenje:\n' + res.warnings.join('\n') + '\n\nSačuvati izmjenu uprkos tome?')) {
                                         return submit(true);
                                     }
-                                    return;
-                                }
-                                if (res.status !== 'ok') {
-                                    msg.textContent = res.message || 'Greška';
+                                    saving = false;
+                                    cancelBtn.disabled = false;
+                                    fields.forEach(field => field.disabled = false);
+                                    showResult(res);
                                     return;
                                 }
                                 overlay.remove();
@@ -2905,6 +3137,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             };
                             saveBtn.addEventListener('click', () => submit(false));
                             document.body.appendChild(overlay);
+                            if (!b.locked) {
+                                fields.forEach(field => field.addEventListener('change', previewMove));
+                                previewMove();
+                            }
                         }
 
                         // Ponovo učitaj raspored zadržavajući prikazane verzije (zimski/ljetnji)
@@ -2966,7 +3202,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 });
                             });
 
-                            const timeSlots = Array.from(new Set(allEvents.map(e => e.start + '-' + e.end))).sort();
+                            const timeSlots = scheduleSlots(allEvents);
 
                             // State (poslije ručne izmjene termina zadrži prikazane verzije)
                             const viewState = window.scheduleViewState || {};
@@ -3053,25 +3289,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 group.appendChild(label);
                                 group.appendChild(controls);
                                 return group;
-                            }
-
-                            // enableTdSwap and buildTableForSemester functions (copied behaviour)
-                            function enableTdSwap(tableEl) {
-                                const rows = tableEl.querySelectorAll('tbody tr');
-                                rows.forEach((tr) => {
-                                    new Sortable(tr, {
-                                        group: {name: 'cells', pull: true, put: true},
-                                        animation: 150,
-                                        draggable: 'td',
-                                        filter: '.no-drag',
-                                        preventOnFilter: true,
-                                        swap: true,
-                                        swapClass: 'td-swap-hl',
-                                        fallbackOnBody: true,
-                                        swapThreshold: 0.65,
-                                        invertSwap: true
-                                    });
-                                });
                             }
 
                             function formatEventLabel(ev) {
@@ -3173,8 +3390,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                 const tbody = document.createElement('tbody');
                                 timeSlots.forEach(slot => {
-                                    const hasAnyEvent = events.some(ev => (ev.start + '-' + ev.end) === slot);
-                                    if (!hasAnyEvent) return;
 
                                     const tr = document.createElement('tr');
                                     const tdTime = document.createElement('td');
@@ -3197,7 +3412,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 table.appendChild(tbody);
                                 table.appendChild(buildDailyHoursFooter(events));
                                 wrapper.appendChild(table);
-                                enableTdSwap(table);
+                                enableBlockDrag(table);
 
                                 const pdfBtn = document.createElement('button');
                                 pdfBtn.textContent = 'Sačuvaj kao PDF';
@@ -3591,9 +3806,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     });
                                 });
 
-                                const timeSlots = Array.from(
-                                    new Set(allEvents.map(e => e.start + '-' + e.end))
-                                ).sort();
+                                const timeSlots = scheduleSlots(allEvents);
 
                                 // State: zimski i ljetnji indeksi
                                 let currentWinterIndex = 0;
@@ -3821,28 +4034,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                                 controlsDiv.appendChild(createControlGroup('Ljetnji Semestri (2, 4, 6)', false));
 
-                                function enableTdSwap(tableEl) {
-                                    const rows = tableEl.querySelectorAll('tbody tr');
-
-                                    rows.forEach((tr) => {
-                                        new Sortable(tr, {
-                                            group: {name: 'cells', pull: true, put: true},
-                                            animation: 150,
-                                            draggable: 'td',
-
-                                            filter: '.no-drag',
-                                            preventOnFilter: true,
-
-                                            swap: true,
-                                            swapClass: 'td-swap-hl',
-
-                                            fallbackOnBody: true,
-                                            swapThreshold: 0.65,
-                                            invertSwap: true
-                                        });
-                                    });
-                                }
-
                                 const MAX_DAILY_HOURS = 6;
                                 function buildDailyHoursFooter(events) {
                                     const tfoot = document.createElement('tfoot');
@@ -3925,10 +4116,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         const tbody = document.createElement('tbody');
 
                                         timeSlots.forEach(slot => {
-                                            const hasAnyEvent = events.some(ev =>
-                                                (ev.start + '-' + ev.end) === slot
-                                            );
-                                            if (!hasAnyEvent) return;
 
                                             const tr = document.createElement('tr');
                                             const tdTime = document.createElement('td');
@@ -3953,7 +4140,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                         table.appendChild(tbody);
                                         table.appendChild(buildDailyHoursFooter(events));
                                         wrapper.appendChild(table);
-                                        enableTdSwap(table);
+                                        enableBlockDrag(table);
 
                                         // PDF dugme
                                         const pdfBtn = document.createElement('button');
