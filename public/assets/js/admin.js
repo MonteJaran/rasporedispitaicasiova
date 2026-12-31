@@ -116,6 +116,55 @@ function toDatetimeLocal(raw) {
     return '';
 }
 
+(function initAdminThemeSwitch() {
+    const STORAGE_KEY = 'admin_theme';
+    const root = document.documentElement;
+
+    function getSavedTheme() {
+        try {
+            return localStorage.getItem(STORAGE_KEY) || 'light';
+        } catch (e) {
+            return 'light';
+        }
+    }
+
+    function saveTheme(mode) {
+        try {
+            localStorage.setItem(STORAGE_KEY, mode);
+        } catch (e) {
+        }
+    }
+
+    function syncButton() {
+        const btn = document.getElementById('themeToggle');
+        if (!btn) return;
+        const isDark = root.getAttribute('data-theme') === 'dark';
+        btn.setAttribute('aria-pressed', String(isDark));
+        btn.textContent = isDark ? 'Light mode' : 'Dark mode';
+    }
+
+    function applyTheme(theme) {
+        const mode = theme === 'dark' ? 'dark' : 'light';
+        root.setAttribute('data-theme', mode);
+        saveTheme(mode);
+        syncButton();
+    }
+
+    // Primijeni odmah da se smanji bljesak pri učitavanju
+    applyTheme(getSavedTheme());
+
+    document.addEventListener('DOMContentLoaded', function () {
+        syncButton();
+        const btn = document.getElementById('themeToggle');
+        if (btn) {
+            btn.addEventListener('click', function () {
+                const current = root.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+                applyTheme(current === 'dark' ? 'light' : 'dark');
+            });
+        }
+    });
+})();
+
 document.addEventListener('DOMContentLoaded', function() {
     console.log('Admin JS loaded');
 
@@ -282,7 +331,7 @@ function openEditModal(entity, data) {
         });
         form.appendChild(lblRole); form.appendChild(selRole);
     }
-    
+
     if (entity === 'academic_year') {
         const lblLabel = document.createElement('label'); lblLabel.textContent = 'Naziv godine (202X/202Y):';
         const inpLabel = document.createElement('input'); inpLabel.type = 'text'; inpLabel.name = 'year_label'; inpLabel.required = true; inpLabel.value = data.year_label || '';
@@ -297,7 +346,7 @@ function openEditModal(entity, data) {
         form.appendChild(lblSummer); form.appendChild(inpSummer);
 
         const cbRow = document.createElement('div'); cbRow.className = 'checkbox-row';
-        const inpActive = document.createElement('input'); inpActive.type = 'checkbox'; inpActive.name = 'is_active'; 
+        const inpActive = document.createElement('input'); inpActive.type = 'checkbox'; inpActive.name = 'is_active';
         inpActive.checked = (data.is_active === 'true' || data.is_active === true || data.is_active === '1');
         const txt = document.createTextNode(' Aktivna');
         cbRow.appendChild(inpActive); cbRow.appendChild(txt);
@@ -359,12 +408,12 @@ function openEditModal(entity, data) {
         profSection.style.marginTop = '15px';
         profSection.style.borderTop = '1px solid #444';
         profSection.style.paddingTop = '10px';
-        
+
         const hProf = document.createElement('h4'); hProf.textContent = 'Predavači'; hProf.style.marginBottom = '10px';
         profSection.appendChild(hProf);
 
-        const paInput = document.createElement('input'); 
-        paInput.type = 'hidden'; 
+        const paInput = document.createElement('input');
+        paInput.type = 'hidden';
         paInput.name = 'prof_assignments';
         form.appendChild(paInput);
 

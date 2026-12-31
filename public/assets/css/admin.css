@@ -30,6 +30,7 @@ header nav ul {
     display: flex;
     gap: 25px;
     list-style: none;
+    align-items: center;
 }
 
 header nav a {
@@ -42,6 +43,22 @@ header nav a {
 
 header nav a:hover {
     color: #90e0ef;
+}
+
+.theme-toggle-btn {
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.theme-toggle-btn:hover {
+    background: rgba(255, 255, 255, 0.24);
 }
 
 main {
@@ -311,4 +328,160 @@ footer {
 #admin-edit-modal select option {
     background-color: #0b1220 !important;
     color: #ffffff !important;
+}
+
+/* Theme switch varijable */
+:root,
+[data-theme="light"] {
+    --bg: #f8fafc;
+    --text: #0f172a;
+    --surface: #ffffff;
+    --surface-subtle: #f1f5f9;
+    --border-ui: #cbd5e1;
+    --input-bg: #f4f7fa;
+    --input-text: #111827;
+    --modal-bg: #ffffff;
+    --modal-option-bg: #f8fafc;
+    --row-hover: rgba(15, 23, 42, 0.04);
+}
+
+[data-theme="dark"] {
+    --bg: #0b1220;
+    --text: #f8fafc;
+    --surface: #1e293b;
+    --surface-subtle: #162033;
+    --border-ui: #334155;
+    --input-bg: #162033;
+    --input-text: #ffffff;
+    --modal-bg: #162033;
+    --modal-option-bg: #0b1220;
+    --row-hover: rgba(255, 255, 255, 0.05);
+}
+
+/* Prebacivanje zakucanih elemenata na temu */
+input,
+select,
+textarea {
+    background: var(--input-bg);
+    border-color: var(--border-ui);
+    color: var(--input-text);
+}
+
+th,
+td {
+    border-bottom-color: var(--border-ui);
+}
+
+th {
+    background: var(--surface-subtle);
+    color: var(--text);
+}
+
+tr:hover {
+    background: var(--row-hover);
+}
+
+/* Kartice dostupnosti profesora (details / summary / tabela) */
+.availability-details {
+    margin-top: 12px;
+    border: 1px solid var(--border-ui);
+    border-radius: 6px;
+    padding: 8px 10px;
+    background: var(--surface);
+    color: var(--text);
+}
+
+.availability-summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.availability-table {
+    margin-top: 10px;
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--border-ui);
+}
+
+.availability-head-row {
+    background: var(--surface-subtle);
+    color: var(--text);
+}
+
+.availability-row {
+    background: var(--surface);
+    color: var(--text);
+}
+
+.availability-table th,
+.availability-table td {
+    padding: 8px 10px;
+    text-align: left;
+    color: var(--text);
+    border-color: var(--border-ui);
+}
+
+/* Usaglašavanje formi i modala sa aktivnom temom */
+.form-container input[type="date"],
+.form-container input[type="datetime-local"],
+.form-container input[type="number"],
+.form-container select,
+.form-container textarea {
+    background-color: var(--input-bg) !important;
+    color: var(--input-text) !important;
+    border: 1px solid var(--border-ui) !important;
+    color-scheme: light dark;
+}
+
+#admin-edit-modal input[type="text"],
+#admin-edit-modal input[type="email"],
+#admin-edit-modal input[type="password"],
+#admin-edit-modal input[type="number"],
+#admin-edit-modal input[type="date"],
+#admin-edit-modal input[type="datetime-local"],
+#admin-edit-modal select,
+#admin-edit-modal textarea {
+    background-color: var(--modal-bg) !important;
+    color: var(--input-text) !important;
+    border: 1px solid var(--border-ui) !important;
+}
+
+#admin-edit-modal select option {
+    background-color: var(--modal-option-bg) !important;
+    color: var(--input-text) !important;
+}
+
+/* Jača pravila za Dark / Light mode */
+html[data-theme="dark"] body {
+    background: #0b1220 !important;
+    color: #f8fafc !important;
+}
+
+html[data-theme="light"] body {
+    background: #f8fafc !important;
+    color: #0f172a !important;
+}
+
+html[data-theme="dark"] table th {
+    background: #1e293b !important;
+    color: #f8fafc !important;
+    border-color: #334155 !important;
+}
+
+html[data-theme="dark"] table td {
+    background: #0f172a !important;
+    color: #f8fafc !important;
+    border-color: #334155 !important;
+}
+
+html[data-theme="dark"] .availability-details,
+html[data-theme="dark"] .availability-summary,
+html[data-theme="dark"] details,
+html[data-theme="dark"] summary {
+    background: #1e293b !important;
+    color: #f8fafc !important;
+    border-color: #334155 !important;
 }
